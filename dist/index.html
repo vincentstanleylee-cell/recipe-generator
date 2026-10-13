@@ -22,6 +22,9 @@
     </a>
     <div class="header-actions">
       <span class="offline-badge"><span aria-hidden="true">●</span> <span class="zh">離線可用</span><span class="en inline" lang="en">Works offline</span></span>
+      <button class="secondary-button" id="open-ai" type="button">
+        <span aria-hidden="true">✦</span> <span class="zh">AI 設定</span><span class="en inline" lang="en">AI settings</span> <span class="count-badge" id="ai-status-badge">Claude</span>
+      </button>
       <button class="secondary-button" id="open-library" type="button">
         <span class="zh">食譜庫</span><span class="en inline" lang="en">Recipe library</span> <span class="count-badge" id="library-count-badge">100</span>
       </button>
@@ -52,9 +55,9 @@
 
         <form id="recipe-form" novalidate>
           <label class="field field-wide" for="ingredients">
-            <span><span class="zh">主要食材</span><span class="en inline" lang="en">Main ingredients</span> <strong aria-hidden="true">*</strong></span>
-            <textarea id="ingredients" rows="3" placeholder="例如：雞腿肉、白飯、菜心 · e.g. chicken thigh, rice, choy sum" required>牛肉、菜心</textarea>
-            <small><span class="zh">用逗號或換行分隔。可選填克數，例如「雞肉 300g」。</span><span class="en" lang="en">Separate with commas or new lines. You can add grams, e.g. "chicken 300g".</span></small>
+            <span><span class="zh">主要食材</span><span class="en inline" lang="en">Main ingredients</span></span>
+            <textarea id="ingredients" rows="3" placeholder="例如：雞腿肉、白飯、菜心（可留空自動推薦）· e.g. chicken thigh, rice, choy sum (leave blank for recommendations)">牛肉、菜心</textarea>
+            <small><span class="zh">用逗號或換行分隔。可選填克數，例如「雞肉 300g」；亦可留空由系統推薦。</span><span class="en" lang="en">Separate with commas or new lines. You can add grams, e.g. "chicken 300g", or leave blank for recommendations.</span></small>
           </label>
 
           <label class="field field-wide" for="seasonings">
@@ -185,7 +188,27 @@
       </section>
 
       <section class="result-panel" id="recipe-result" aria-labelledby="recipe-title" aria-live="polite">
-        <div class="photo-frame">
+        <section class="dish-picker" id="dish-picker" aria-labelledby="dish-picker-title" hidden>
+          <div class="dish-picker-header">
+            <div class="dish-picker-kicker">
+              <span class="step-number">✦</span>
+              <span class="section-kicker"><span class="zh">揀餸環節</span><span class="en inline" lang="en">Choose your dish</span></span>
+            </div>
+            <h2 id="dish-picker-title"><span class="zh">挑選你想煮嘅菜式</span><span class="en" lang="en">Select the dish you want to cook</span></h2>
+            <p class="dish-picker-subtitle" id="dish-picker-subtitle"><span class="zh">AI 與系統已按你嘅材料同要求整理出以下可行菜式，請挑選你想煮邊一道：</span><span class="en" lang="en">Review the candidate dishes below and choose which one you would like to cook:</span></p>
+          </div>
+          <div class="dish-picker-grid" id="dish-picker-grid"></div>
+        </section>
+
+        <div class="recipe-detail-wrap" id="recipe-detail-wrap">
+          <div class="dish-picker-bar" id="dish-picker-bar">
+            <button class="secondary-button" id="reopen-dish-picker" type="button">
+              <span aria-hidden="true">←</span> <span class="zh">重新挑選其他菜式</span><span class="en inline" lang="en">Choose a different dish</span>
+            </button>
+            <span class="dish-picker-bar-hint"><span class="zh">目前正在顯示此食譜</span><span class="en inline" lang="en">Currently showing this recipe</span></span>
+          </div>
+
+          <div class="photo-frame">
           <img id="dish-photo" src="assets/dish-east-asian.png" alt="廣東風味成品擺盤示意相片 · Cantonese-style finished dish presentation photo">
           <div class="photo-shade"></div>
           <div class="photo-topline">
@@ -214,6 +237,17 @@
             <span aria-hidden="true">⏱</span>
             <p></p>
           </div>
+
+          <section class="ai-analysis-card" id="ai-analysis-card" aria-labelledby="ai-analysis-title" hidden>
+            <div class="ai-analysis-heading">
+              <span class="ai-analysis-icon" aria-hidden="true">✦</span>
+              <div>
+                <p class="section-kicker"><span class="zh">AI 智能分析</span><span class="en inline" lang="en">AI smart analysis</span></p>
+                <h3 id="ai-analysis-title"><span class="zh">材料分析與食譜挑選</span><span class="en" lang="en">Ingredient analysis and recipe selection</span></h3>
+              </div>
+            </div>
+            <p id="ai-analysis-summary"></p>
+          </section>
 
           <section class="match-options" id="match-options" aria-labelledby="match-options-title" hidden>
             <h3 id="match-options-title"><span class="zh">其他選擇</span><span class="en" lang="en">Other options</span></h3>
@@ -321,7 +355,8 @@
             </div>
           </section>
         </div>
-      </section>
+      </div>
+    </section>
     </div>
   </main>
 
@@ -397,6 +432,73 @@
     <div class="saved-list" id="saved-list"></div>
   </dialog>
 
+  <dialog id="ai-dialog" aria-labelledby="ai-title">
+    <div class="dialog-header">
+      <div>
+        <p class="section-kicker"><span class="zh">智能模型</span><span class="en inline" lang="en">Smart model</span></p>
+        <h2 id="ai-title"><span class="zh">AI 連線設定</span><span class="en" lang="en">AI connection settings</span></h2>
+      </div>
+      <button class="icon-button" id="close-ai" type="button" aria-label="關閉 AI 設定 · Close AI settings">×</button>
+    </div>
+    <form class="ai-form" id="ai-form">
+      <p class="dialog-intro">
+        <span class="zh">支援 Claude API（預設 Sonnet 5.5 Max）及 ChatGPT API。AI 會分析你輸入嘅所有食材，為你整理出所有可能嘅食譜選擇。金鑰只會保存在本機。</span>
+        <span class="en" lang="en">Supports Claude API (default Sonnet 5.5 Max) and ChatGPT API. AI analyzes your input to present all possible recipes. Keys are stored locally only.</span>
+      </p>
+
+      <div class="field-grid">
+        <label class="field" for="ai-provider">
+          <span><span class="zh">AI 服務商</span><span class="en inline" lang="en">AI provider</span></span>
+          <select id="ai-provider">
+            <option value="claude">Claude (Anthropic)</option>
+            <option value="openai">ChatGPT (OpenAI)</option>
+            <option value="disabled">關閉 AI · 離線模式 / Disabled (Offline)</option>
+          </select>
+        </label>
+
+        <label class="field" for="ai-model">
+          <span><span class="zh">模型</span><span class="en inline" lang="en">Model</span></span>
+          <select id="ai-model">
+            <option value="claude-sonnet-5.5-max" selected>Claude Sonnet 5.5 Max (claude-sonnet-5.5-max)</option>
+            <option value="claude-3-5-sonnet-latest">Claude 3.5 Sonnet (claude-3-5-sonnet-latest)</option>
+            <option value="claude-3-7-sonnet-latest">Claude 3.7 Sonnet (claude-3-7-sonnet-latest)</option>
+            <option value="custom">自訂模型 · Custom model</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="field field-wide" id="ai-custom-model-wrap" for="ai-custom-model" hidden>
+        <span><span class="zh">自訂模型名稱</span><span class="en inline" lang="en">Custom model ID</span></span>
+        <input id="ai-custom-model" type="text" placeholder="例如：claude-sonnet-5.5-max · e.g. claude-sonnet-5.5-max">
+      </label>
+
+      <label class="field field-wide" for="ai-key">
+        <span><span class="zh">API 金鑰</span><span class="en inline" lang="en">API key</span></span>
+        <span class="input-suffix">
+          <input id="ai-key" type="password" autocomplete="off" placeholder="sk-ant-... / sk-...">
+          <button class="text-button" id="toggle-ai-key" type="button"><span class="zh">顯示</span><span class="en inline" lang="en">Show</span></button>
+        </span>
+        <small><span class="zh">Claude API 金鑰以 sk-ant- 開頭；ChatGPT 以 sk- 開頭。只儲存於本機瀏覽器。</span><span class="en" lang="en">Claude keys start with sk-ant-; ChatGPT keys start with sk-. Stored locally only.</span></small>
+      </label>
+
+      <label class="field field-wide" for="ai-endpoint">
+        <span><span class="zh">自訂端點（選填）</span><span class="en inline" lang="en">Custom endpoint (optional)</span></span>
+        <input id="ai-endpoint" type="url" placeholder="預設：https://api.anthropic.com · Default: https://api.anthropic.com">
+        <small><span class="zh">留空則使用官方端點；有代理服務時可自訂。</span><span class="en" lang="en">Leave blank for official endpoint; custom URL for proxies.</span></small>
+      </label>
+
+      <div class="ai-actions">
+        <button class="secondary-button" id="test-ai" type="button">
+          <span class="zh">測試連線</span><span class="en inline" lang="en">Test connection</span>
+        </button>
+        <button class="primary-button" id="save-ai" type="button">
+          <span class="zh">儲存設定</span><span class="en inline" lang="en">Save settings</span>
+        </button>
+      </div>
+      <p class="ai-status-msg" id="ai-status-msg" role="status" hidden></p>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <noscript>
@@ -407,6 +509,7 @@
   <script src="recipe-engine.js"></script>
   <script src="recipe-library-data.js"></script>
   <script src="recipe-library.js"></script>
+  <script src="recipe-ai.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

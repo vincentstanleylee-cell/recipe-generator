@@ -326,7 +326,35 @@
       `${servings} ${servings === 1 ? 'serving' : 'servings'}, about ${perPerson} per person.${limit ? ` Your limit is ${limit}.` : ''}`
     ],
     thermometer: (zh, en) => [`用數碼溫度計量最厚位置：${zh}。`, en ? `Use a digital thermometer on the thickest part: ${en}.` : ''],
-    confirmDelete: (zh, en) => [`確定刪除「${zh}」？`, `Delete "${en || zh}"?`]
+    confirmDelete: (zh, en) => [`確定刪除「${zh}」？`, `Delete "${en || zh}"?`],
+    aiAnalyzing: ['AI 正在分析食材並挑選食譜…', 'AI is analyzing ingredients and selecting recipes...'],
+    aiMatchedNotice: (provider, model) => [
+      `AI（${provider} · ${model}）已分析你嘅食材，並喺下方列出所有可能食譜供你挑選。`,
+      `AI (${provider} · ${model}) analyzed your ingredients and presented all viable recipes below.`
+    ],
+    aiAnalysisTitle: ['AI 材料分析與推薦理由', 'AI Ingredient Analysis & Recommendation'],
+    aiSavedSettings: ['AI 設定已儲存。', 'AI settings saved.'],
+    aiTestSuccess: ['連線測試成功！AI API 運作正常。', 'Connection test succeeded! AI API is working.'],
+    aiTestFailed: (msg) => [`連線測試失敗：${msg}`, `Connection test failed: ${msg}`],
+    aiFallbackUsed: ['AI 連線未能完成，已自動切換至離線規則式配對。', 'AI connection could not be completed; automatically switched to offline rules matching.'],
+    aiConfigCleared: ['已清除 AI 設定。', 'Cleared AI settings.'],
+    aiProviderClaude: ['Claude (Anthropic) 模型', 'Claude (Anthropic) model'],
+    aiProviderOpenAI: ['ChatGPT (OpenAI) 模型', 'ChatGPT (OpenAI) model'],
+    aiOptionAiTopPick: ['AI 推薦首選', 'AI Top Pick'],
+    aiOptionAiCustom: ['AI 定制家常食譜', 'AI Custom Home Recipe'],
+    dishPickerTitle: ['挑選你想煮嘅菜式', 'Select the dish you want to cook'],
+    dishPickerTitleEmpty: ['為你推薦嘅精選菜式', 'Recommended Featured Dishes'],
+    dishPickerKicker: ['揀餸環節', 'Choose your dish'],
+    dishPickerSubtitle: ['AI 與系統已按你嘅材料同要求整理出以下可行菜式，請挑選你想煮邊一道：', 'Review the candidate dishes below and choose which one you would like to cook:'],
+    dishPickerSubtitleEmpty: ['你未輸入特定食材，已按你的喜好為你推薦經典招牌菜。點擊以下菜式即可查看完整步驟：', 'No specific ingredients entered; showing curated signature dishes for you. Click any dish to view the full recipe:'],
+    dishPickerSelectBtn: ['煮呢個餸 · 查看食譜', 'Cook this dish · View recipe'],
+    dishPickerReopen: ['重新挑選其他菜式', 'Choose a different dish'],
+    dishPickerCurrentShowing: ['目前正在顯示此食譜', 'Currently showing this recipe'],
+    dishPickerCount: (n) => [`共有 ${n} 個可行菜式供你挑選`, `Found ${n} viable dishes for you to choose`],
+    dishPickerLoaded: (zh, en) => [`已載入「${zh}」完整食譜。`, `Loaded full recipe for "${en || zh}".`],
+    curatedRecommendation: ['精選推薦', 'Curated recommendation'],
+    emptyInputToast: ['已為你推薦精選名菜。', 'Recommended featured dishes loaded.'],
+    emptyInputNotice: ['精選推薦：未指定食材，已為你推薦經典招牌菜。', 'Curated pick: No specific ingredients entered; showing a classic signature dish for you.']
   };
 
   return {

@@ -215,6 +215,7 @@
     c('creamed-corn', '', '粟米蓉罐頭|粟米蓉', 'creamed corn'),
     c('chili', '', '辣椒|紅辣椒|紅椒粒|紅椒絲|紅椒碎|辣椒絲|椒絲|~=紅椒', 'chili|chilli|chili pepper|red chili|red chili pepper|diced red chili|julienned red chili|red chili slivers|sliced red chili'),
     c('dried-chili', '', '乾辣椒', 'dried chili|dried chilies|dried chillies'),
+    c('basil', '', '九層塔|羅勒|金不換|泰國羅勒', 'basil|thai basil|holy basil|fresh basil|sweet basil'),
     // Rice, noodles, flour and starch
     c('cooked-rice', '', '白飯|熟白飯|熟冷白飯|熟凍飯|冷飯|米飯|隔夜飯|=飯', 'cooked rice|steamed rice|cold cooked rice|chilled cooked rice|leftover rice|~rice|~white rice'),
     c('raw-rice', '', '絲苗米|白米|大米|生米|=米', 'long grain rice|long grain fragrant rice|raw rice|uncooked rice|white rice|~rice'),
@@ -465,6 +466,113 @@
     };
   }
 
+  const dishFamilies = {
+    cantonese: { id: 'cantonese', labelZh: '廣東菜', labelEn: 'Cantonese', icon: '🍲' },
+    basil: { id: 'basil', labelZh: '九層塔·羅勒', labelEn: 'Basil & Sanbei', icon: '🌿' },
+    teochew: { id: 'teochew', labelZh: '潮州菜', labelEn: 'Teochew', icon: '🥢' },
+    hakka: { id: 'hakka', labelZh: '客家菜', labelEn: 'Hakka', icon: '🥠' },
+    shunde: { id: 'shunde', labelZh: '順德菜', labelEn: 'Shunde', icon: '🐟' },
+    cha_chaan_teng: { id: 'cha_chaan_teng', labelZh: '港式茶餐廳', labelEn: 'HK Cha Chaan Teng', icon: '🧋' },
+    sichuan: { id: 'sichuan', labelZh: '川湘風味', labelEn: 'Sichuan Spicy', icon: '🌶️' },
+    homestyle: { id: 'homestyle', labelZh: '家常小炒', labelEn: 'Home-style', icon: '🍳' },
+    asian_fusion: { id: 'asian_fusion', labelZh: '亞洲融合', labelEn: 'Asian Fusion', icon: '🥢' },
+    western_fusion: { id: 'western_fusion', labelZh: '西式融合', labelEn: 'Western Fusion', icon: '🍽️' },
+    italian_inspired: { id: 'italian_inspired', labelZh: '意式靈感', labelEn: 'Italian-inspired', icon: '🍝' },
+    southeast_asian: { id: 'southeast_asian', labelZh: '東南亞風味', labelEn: 'Southeast Asian', icon: '🥥' }
+  };
+
+  function deriveRecipeTags(record) {
+    if (!record) return [];
+    const tags = new Set(Array.isArray(record.tags) ? record.tags : []);
+    const text = normalize([
+      record.title_zh_hant,
+      record.title_en,
+      record.cuisine,
+      record.category,
+      record.method,
+      record.flavor_name_zh_hant,
+      record.flavor_name_en,
+      ...(record.main_ingredients || []),
+      ...(record.seasonings || []),
+      ...(record.ingredients || []).flatMap((i) => [i.name, i.name_zh_hant, i.name_en])
+    ].join(' '));
+
+    // Dish families
+    if (/basil|羅勒|九層塔|金不換|三杯/.test(text)) tags.add('basil');
+    if (/cantonese|廣東/.test(text) || (record._codex_import && record._codex_import.scope === 'cantonese_editorial') || (record.id && Number(record.id.slice(3)) >= 101 && Number(record.id.slice(3)) <= 200)) tags.add('cantonese');
+    if (/teochew|潮州|沙嗲|滷水|九吐|白鱔/.test(text)) tags.add('teochew');
+    if (/hakka|客家|梅菜|鹽焗|釀豆腐/.test(text)) tags.add('hakka');
+    if (/shunde|順德|鯪魚|大良/.test(text)) tags.add('shunde');
+    if (/cha_chaan_teng|茶餐廳|焗豬扒|乾炒牛河|瑞士汁|粟米肉粒/.test(text)) tags.add('cha_chaan_teng');
+    if (/sichuan|川|麻辣|花椒|宮保|水煮|回鍋/.test(text)) tags.add('sichuan');
+    if (/asian fusion|小炒/.test(text)) { tags.add('asian_fusion'); tags.add('homestyle'); }
+    if (/global fusion|western fusion/.test(text)) tags.add('western_fusion');
+    if (/italian|意式|意大利/.test(text)) { tags.add('italian_inspired'); tags.add('western_fusion'); }
+    if (/curry|咖喱|thai|泰|椰漿|香茅/.test(text)) tags.add('southeast_asian');
+    if (tags.size === 0 || (/家常|蒸肉餅|蕃茄炒蛋|番茄炒蛋/.test(text))) tags.add('homestyle');
+
+    // Flavors
+    if (/薑蔥|ginger-scallion|ginger and scallion/.test(text)) tags.add('flavor:ginger_scallion');
+    if (/蒜香|黑椒|garlic|black pepper/.test(text)) tags.add('flavor:garlic_black_pepper');
+    if (/蜜糖|照燒|teriyaki|honey/.test(text)) tags.add('flavor:honey_teriyaki');
+    if (/甜辣|sweet chili/.test(text)) tags.add('flavor:sweet_chili');
+    if (/椒麻|川式|麻辣|sichuan pepper/.test(text)) tags.add('flavor:sichuan_spicy');
+    if (/豉油|生抽|老抽|soy/.test(text)) tags.add('flavor:soy_savory');
+    if (/甜酸|糖醋|咕嚕|sweet and sour/.test(text)) tags.add('flavor:sweet_sour');
+    if (/豆豉|南乳|腐乳|fermented bean/.test(text)) tags.add('flavor:fermented_bean');
+    if (/椒鹽|salt and pepper/.test(text)) tags.add('flavor:salt_pepper');
+    if (/basil|羅勒|九層塔|金不換/.test(text)) tags.add('flavor:basil_aromatic');
+    if (/咖喱|curry/.test(text)) tags.add('flavor:curry');
+    if (/沙嗲|satay/.test(text)) tags.add('flavor:satay');
+    if (/清蒸|清鮮|白灼|clear/.test(text)) tags.add('flavor:clear_fresh');
+    if (/番茄|tomato/.test(text)) tags.add('flavor:tomato_tangy');
+    if (/忌廉|芝士|奶|cream|cheese/.test(text)) tags.add('flavor:creamy');
+
+    // Methods
+    if (/stir-fry|小炒|炒/.test(text)) tags.add('method:stir_fry');
+    if (/steam|清蒸|蒸/.test(text)) tags.add('method:steam');
+    if (/braise|simmer|炆|燉|煲/.test(text)) tags.add('method:braise_simmer');
+    if (/roast|bake|燒|焗/.test(text)) tags.add('method:roast_bake');
+    if (/pan-fry|煎/.test(text)) tags.add('method:pan_fry');
+    if (/deep-fry|炸/.test(text)) tags.add('method:deep_fry');
+    if (/soup|湯|羹|滾湯/.test(text)) tags.add('method:soup');
+
+    // Proteins
+    if (/雞|chicken|poultry/.test(text)) tags.add('protein:chicken');
+    if (/牛|beef/.test(text)) tags.add('protein:beef');
+    if (/豬|排骨|肉碎|五花|叉燒|臘|pork/.test(text)) tags.add('protein:pork');
+    if (/蝦|魚|蟹|海鮮|蜆|扇貝|帶子|fish|shrimp|prawn|crab|squid|seafood/.test(text)) tags.add('protein:seafood');
+    if (/蛋|豆腐|腐竹|腐皮|egg|tofu/.test(text)) tags.add('protein:egg_tofu');
+    if (/菜|西蘭花|洋蔥|青椒|茄子|菜心|芥蘭|mushroom|broccoli|vegetable/.test(text)) tags.add('protein:vegetable');
+    if (/飯|炒飯|rice/.test(text)) tags.add('carb:rice');
+    if (/麵|粉|河粉|米粉|noodle/.test(text)) tags.add('carb:noodles');
+
+    // Time
+    const total = Number(record.total_minutes) || (Number(record.prep_minutes || 0) + Number(record.cook_minutes || 0));
+    if (total > 0 && total <= 25) tags.add('quick_cook');
+
+    return Array.from(tags);
+  }
+
+  function getDishFamilies(record) {
+    if (!record) return [];
+    const tags = Array.isArray(record.tags) && record.tags.length ? record.tags : deriveRecipeTags(record);
+    const families = [];
+    Object.keys(dishFamilies).forEach((id) => {
+      if (tags.includes(id)) families.push(dishFamilies[id]);
+    });
+    if (!families.length && (record.cuisine === 'Cantonese' || (record._codex_import && record._codex_import.scope === 'cantonese_editorial'))) {
+      families.push(dishFamilies.cantonese);
+    }
+    return families;
+  }
+
+  function getRecipeTags(record) {
+    if (!record) return [];
+    if (Array.isArray(record.tags) && record.tags.length) return record.tags;
+    return deriveRecipeTags(record);
+  }
+
   function recordSearchText(record) {
     const ingredientText = (record.ingredients || []).flatMap((item) => [item.name, item.name_zh_hant, item.name_en]);
     return normalize([
@@ -475,6 +583,7 @@
       record.method,
       record.flavor_name_zh_hant,
       record.flavor_name_en,
+      ...(record.tags || []),
       ...(record.main_ingredients || []),
       ...(record.seasonings || []),
       ...ingredientText
@@ -666,17 +775,135 @@
     }
   }
 
+  const signatureRecipeIds = new Set([
+    'RC-0109', // 乾炒牛河 Beef chow fun
+    'RC-0110', // 豉汁蒸排骨 Steamed spare ribs with black bean sauce
+    'RC-0108', // 蜜汁叉燒 Cantonese Char Siu (BBQ Pork)
+    'RC-0107', // 白切雞 White cut chicken
+    'RC-0103', // 玫瑰豉油雞 Rose wine soy sauce chicken
+    'RC-0101', // 脆皮燒肉 Crispy roast pork belly
+    'RC-0114', // 滑蛋蝦仁 Scrambled eggs with shrimp
+    'RC-0158', // 菜心炒牛肉 Stir-fried beef with choy sum
+    'RC-0120', // 薑蔥炒蟹 Stir-fried crab with ginger and scallions
+    'RC-0106', // 柱侯蘿蔔牛腩 Chu Hou braised beef brisket with daikon
+    'RC-0125', // 薑蔥生蠔 Stir-fried fresh oysters with ginger and scallion
+    'RC-0139', // 薑蔥蒸雞 Ginger and scallion steamed chicken
+    'RC-0184', // 家常豆腐 Home-style tofu
+    'RC-0301'  // 九層塔三杯雞 Basil three-cup chicken
+  ]);
+
+  function recommendRecipes(records, config) {
+    const settings = config || {};
+    const timeLimit = Number(settings.timeLimit) || 0;
+    const requestedFlavor = settings.flavor;
+    const requestedCuisine = settings.cuisine;
+    const selectedTools = Array.isArray(settings.tools) ? settings.tools : [];
+    const dietaryNeeds = settings.dietaryNeeds || '';
+    const seasoningInputs = splitInput(settings.seasonings);
+
+    // 1. Base pool: prioritize visible editorial recipes
+    let pool = (records || []).filter(isVisibleByDefault);
+    if (!pool.length) {
+      pool = (records || []).slice();
+    }
+
+    // 2. Strict dietary filter
+    if (dietaryNeeds) {
+      const dietaryFiltered = pool.filter((record) => !dietaryConflict(record, dietaryNeeds));
+      if (dietaryFiltered.length) pool = dietaryFiltered;
+    }
+
+    // 3. Cuisine filter (if specific cuisine specified)
+    if (requestedCuisine && requestedCuisine !== 'world-fusion') {
+      const cuisineFiltered = pool.filter((record) => cuisineMatches(record, requestedCuisine));
+      if (cuisineFiltered.length) pool = cuisineFiltered;
+    }
+
+    // 4. Tools filter (only if user explicitly selected tools)
+    let toolFiltered = pool;
+    if (selectedTools.length > 0) {
+      const withTools = pool.filter((record) => toolsMatch(record, selectedTools));
+      if (withTools.length) toolFiltered = withTools;
+    }
+
+    // 5. Score recipes
+    const scored = toolFiltered.map((record) => {
+      let score = 50;
+
+      // Flavor preference bonus
+      if (requestedFlavor) {
+        score += flavorScore(record, requestedFlavor) * 4;
+      }
+
+      // Seasonings bonus if user entered seasonings
+      const items = record.ingredients || [];
+      const seasonings = items.filter((item) => item.role === 'seasoning');
+      if (seasoningInputs.length > 0) {
+        const matchedS = seasonings.filter((item) => seasoningInputs.some((input) => pantryItemMatches(input, item)));
+        score += matchedS.length * 6;
+      }
+
+      // Time fit bonus
+      const totalMinutes = Number(record.total_minutes) || Number(record.prep_minutes || 0) + Number(record.cook_minutes || 0);
+      if (timeLimit > 0) {
+        if (totalMinutes <= timeLimit) score += 15;
+        else score -= Math.min(25, totalMinutes - timeLimit);
+      }
+
+      // Scope bonus
+      if (scopeOf(record) === 'cantonese_editorial') {
+        score += 25;
+      }
+
+      // Classic signature dish bonus
+      if (signatureRecipeIds.has(record.id)) {
+        score += 35;
+      }
+
+      const main = items.filter((item) => item.role !== 'seasoning');
+
+      return {
+        record,
+        score,
+        mainCoverage: 1,
+        seasoningCoverage: 1,
+        inputUse: 1,
+        isRecommendation: true,
+        matched: main.map((item) => ingredientLabel(item)),
+        missingMain: [],
+        missingSeasonings: [],
+        missing: [],
+        unusedInputs: [],
+        unusedMain: [],
+        unusedSeasonings: [],
+        totalMinutes
+      };
+    });
+
+    scored.sort((left, right) => (
+      right.score - left.score
+      || left.totalMinutes - right.totalMinutes
+      || left.record.id.localeCompare(right.record.id)
+    ));
+
+    return scored;
+  }
+
   // Matching ------------------------------------------------------------------------------------
 
   // Every compatible recipe, best first. A recipe is compatible when its cuisine, cooking method and
   // obvious dietary needs fit, and the typed items cover at least half of its main ingredients. Recipes
   // that use more of what was typed rank higher; strictPantry keeps only recipes with nothing missing.
+  // When no pantry is entered, curated recommendations are returned.
   function rankRecipes(records, config) {
     const settings = config || {};
     const mainInputs = splitInput(settings.ingredients);
     const seasoningInputs = splitInput(settings.seasonings);
     const pantry = [...mainInputs, ...seasoningInputs];
-    if (!pantry.length) return [];
+    if (!pantry.length || mainInputs.length === 0) {
+      if (settings.strictPantry && !pantry.length) return [];
+      return recommendRecipes(records, config);
+    }
     const timeLimit = Number(settings.timeLimit) || 0;
 
     return (records || [])
@@ -894,20 +1121,27 @@
       : defaultSourceInput;
     let matchNotice = null;
     if (inputMatch) {
-      const missingZh = inputMatch.missing.map((item) => item.nameZh).filter(Boolean);
-      const missingEn = inputMatch.missing.map((item) => item.nameEn).filter(Boolean);
-      const unused = inputMatch.unusedInputs || [];
-      const unusedZh = unused.length ? `你輸入但呢份食譜冇用到：${unused.join('、')}。` : '';
-      const unusedEn = unused.length ? `Not used by this recipe: ${unused.join(', ')}.` : '';
-      matchNotice = inputMatch.missing.length
-        ? [
-          `已按你輸入嘅材料、菜式、口味、時間同廚具配對最接近嘅食譜。你未有列出：${missingZh.join('、')}。煮之前請確認已有。${unusedZh ? ` ${unusedZh}` : ''}`,
-          `Matched the closest recipe using your ingredients, cuisine, flavor, time and tools. You did not list: ${missingEn.join(', ')}. Confirm you have them before cooking.${unusedEn ? ` ${unusedEn}` : ''}`
-        ]
-        : [
-          `已按你輸入嘅材料、菜式、口味、時間同廚具配對食譜庫，所需材料全部有列出。${unusedZh ? ` ${unusedZh}` : ''}`,
-          `Matched the recipe library using your ingredients, cuisine, flavor, time and tools; every required item was listed.${unusedEn ? ` ${unusedEn}` : ''}`
+      if (inputMatch.isRecommendation) {
+        matchNotice = [
+          '精選食譜推薦：你未有輸入指定食材，已為你推薦這道經典名菜。',
+          'Curated recommendation: No specific ingredients entered; showing this classic signature dish for you.'
         ];
+      } else {
+        const missingZh = inputMatch.missing.map((item) => item.nameZh).filter(Boolean);
+        const missingEn = inputMatch.missing.map((item) => item.nameEn).filter(Boolean);
+        const unused = inputMatch.unusedInputs || [];
+        const unusedZh = unused.length ? `你輸入但呢份食譜冇用到：${unused.join('、')}。` : '';
+        const unusedEn = unused.length ? `Not used by this recipe: ${unused.join(', ')}.` : '';
+        matchNotice = inputMatch.missing.length
+          ? [
+            `已按你輸入嘅材料、菜式、口味、時間同廚具配對最接近嘅食譜。你未有列出：${missingZh.join('、')}。煮之前請確認已有。${unusedZh ? ` ${unusedZh}` : ''}`,
+            `Matched the closest recipe using your ingredients, cuisine, flavor, time and tools. You did not list: ${missingEn.join(', ')}. Confirm you have them before cooking.${unusedEn ? ` ${unusedEn}` : ''}`
+          ]
+          : [
+            `已按你輸入嘅材料、菜式、口味、時間同廚具配對食譜庫，所需材料全部有列出。${unusedZh ? ` ${unusedZh}` : ''}`,
+            `Matched the recipe library using your ingredients, cuisine, flavor, time and tools; every required item was listed.${unusedEn ? ` ${unusedEn}` : ''}`
+          ];
+      }
     }
 
     return {
@@ -990,9 +1224,16 @@
     dietaryConflict,
     flavorScore,
     rankRecipes,
+    recommendRecipes,
+    cuisineMatches,
+    toolsMatch,
     matchRecipe,
     explainNoMatch,
     scaleQuantity,
-    toAppRecipe
+    toAppRecipe,
+    dishFamilies,
+    deriveRecipeTags,
+    getDishFamilies,
+    getRecipeTags
   };
 });

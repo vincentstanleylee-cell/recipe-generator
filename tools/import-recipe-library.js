@@ -103,12 +103,84 @@ const hashes = {
   cantonese: sha256(cantonesePath)
 };
 
+function deriveTags(record) {
+  const tags = new Set(Array.isArray(record.tags) ? record.tags : []);
+  const text = [
+    record.title_zh_hant,
+    record.title_en,
+    record.cuisine,
+    record.flavor_name_zh_hant,
+    record.flavor_name_en,
+    record.method,
+    ...(record.main_ingredients || []),
+    ...(record.seasonings || []),
+    ...(record.ingredients || []).flatMap((i) => [i.name, i.name_zh_hant, i.name_en])
+  ].filter(Boolean).join(' ').toLowerCase();
+
+  // Dish families
+  if (/basil|羅勒|九層塔|金不換|三杯/.test(text)) tags.add('basil');
+  if (/cantonese|廣東/.test(text) || (record.id && Number(record.id.slice(3)) >= 101 && Number(record.id.slice(3)) <= 200)) tags.add('cantonese');
+  if (/teochew|潮州|沙嗲|滷水|九吐|白鱔/.test(text)) tags.add('teochew');
+  if (/hakka|客家|梅菜|鹽焗|釀豆腐/.test(text)) tags.add('hakka');
+  if (/shunde|順德|鯪魚|大良/.test(text)) tags.add('shunde');
+  if (/cha_chaan_teng|茶餐廳|焗豬扒|乾炒牛河|瑞士汁|粟米肉粒/.test(text)) tags.add('cha_chaan_teng');
+  if (/sichuan|川|麻辣|花椒|宮保|水煮|回鍋/.test(text)) tags.add('sichuan');
+  if (/asian fusion|小炒/.test(text)) { tags.add('asian_fusion'); tags.add('homestyle'); }
+  if (/global fusion|western fusion/.test(text)) tags.add('western_fusion');
+  if (/italian|意式|意大利/.test(text)) { tags.add('italian_inspired'); tags.add('western_fusion'); }
+  if (/curry|咖喱|thai|泰|椰漿|香茅/.test(text)) tags.add('southeast_asian');
+  if (tags.size === 0 || (/家常|蒸肉餅|蕃茄炒蛋|番茄炒蛋/.test(text))) tags.add('homestyle');
+
+  // Flavors
+  if (/薑蔥|ginger-scallion|ginger and scallion/.test(text)) tags.add('flavor:ginger_scallion');
+  if (/蒜香|黑椒|garlic|black pepper/.test(text)) tags.add('flavor:garlic_black_pepper');
+  if (/蜜糖|照燒|teriyaki|honey/.test(text)) tags.add('flavor:honey_teriyaki');
+  if (/甜辣|sweet chili/.test(text)) tags.add('flavor:sweet_chili');
+  if (/椒麻|川式|麻辣|sichuan pepper/.test(text)) tags.add('flavor:sichuan_spicy');
+  if (/豉油|生抽|老抽|soy/.test(text)) tags.add('flavor:soy_savory');
+  if (/甜酸|糖醋|咕嚕|sweet and sour/.test(text)) tags.add('flavor:sweet_sour');
+  if (/豆豉|南乳|腐乳|fermented bean/.test(text)) tags.add('flavor:fermented_bean');
+  if (/椒鹽|salt and pepper/.test(text)) tags.add('flavor:salt_pepper');
+  if (/basil|羅勒|九層塔|金不換/.test(text)) tags.add('flavor:basil_aromatic');
+  if (/咖喱|curry/.test(text)) tags.add('flavor:curry');
+  if (/沙嗲|satay/.test(text)) tags.add('flavor:satay');
+  if (/清蒸|清鮮|白灼|clear/.test(text)) tags.add('flavor:clear_fresh');
+  if (/番茄|tomato/.test(text)) tags.add('flavor:tomato_tangy');
+  if (/忌廉|芝士|奶|cream|cheese/.test(text)) tags.add('flavor:creamy');
+
+  // Methods
+  if (/stir-fry|小炒|炒/.test(text)) tags.add('method:stir_fry');
+  if (/steam|清蒸|蒸/.test(text)) tags.add('method:steam');
+  if (/braise|simmer|炆|燉|煲/.test(text)) tags.add('method:braise_simmer');
+  if (/roast|bake|燒|焗/.test(text)) tags.add('method:roast_bake');
+  if (/pan-fry|煎/.test(text)) tags.add('method:pan_fry');
+  if (/deep-fry|炸/.test(text)) tags.add('method:deep_fry');
+  if (/soup|湯|羹|滾湯/.test(text)) tags.add('method:soup');
+
+  // Proteins
+  if (/雞|chicken|poultry/.test(text)) tags.add('protein:chicken');
+  if (/牛|beef/.test(text)) tags.add('protein:beef');
+  if (/豬|排骨|肉碎|五花|叉燒|臘|pork/.test(text)) tags.add('protein:pork');
+  if (/蝦|魚|蟹|海鮮|蜆|扇貝|帶子|fish|shrimp|prawn|crab|squid|seafood/.test(text)) tags.add('protein:seafood');
+  if (/蛋|豆腐|腐竹|腐皮|egg|tofu/.test(text)) tags.add('protein:egg_tofu');
+  if (/菜|西蘭花|洋蔥|青椒|茄子|菜心|芥蘭|mushroom|broccoli|vegetable/.test(text)) tags.add('protein:vegetable');
+  if (/飯|炒飯|rice/.test(text)) tags.add('carb:rice');
+  if (/麵|粉|河粉|米粉|noodle/.test(text)) tags.add('carb:noodles');
+
+  // Time
+  const total = Number(record.total_minutes) || (Number(record.prep_minutes || 0) + Number(record.cook_minutes || 0));
+  if (total > 0 && total <= 25) tags.add('quick_cook');
+
+  return Array.from(tags);
+}
+
 const recipes = master.map((masterRecord) => {
   const editorialRecord = cantoneseById.get(masterRecord.id);
   const sourceRecord = editorialRecord || masterRecord;
   const scope = scopeFor(sourceRecord.id);
   return {
     ...sourceRecord,
+    tags: deriveTags(sourceRecord),
     ready_to_cook: false,
     _codex_import: {
       schema_version: 1,

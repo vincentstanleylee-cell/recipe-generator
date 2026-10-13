@@ -5,7 +5,8 @@
   const engine = window.RecipeEngine;
   const libraryData = window.RecipeLibraryData;
   const library = window.RecipeLibrary;
-  if (!data || !engine || !libraryData || !library) throw new Error('Recipe data and engine failed to load.');
+  const ai = window.RecipeAI;
+  if (!data || !engine || !libraryData || !library || !ai) throw new Error('Recipe data and engine failed to load.');
 
   const ui = data.ui;
   const CJK = /[㐀-鿿]/;
@@ -38,6 +39,13 @@
     formError: $('#form-error'),
     loadExample: $('#load-example'),
     result: $('#recipe-result'),
+    dishPicker: $('#dish-picker'),
+    dishPickerTitle: $('#dish-picker-title'),
+    dishPickerSubtitle: $('#dish-picker-subtitle'),
+    dishPickerGrid: $('#dish-picker-grid'),
+    recipeDetailWrap: $('#recipe-detail-wrap'),
+    dishPickerBar: $('#dish-picker-bar'),
+    reopenDishPicker: $('#reopen-dish-picker'),
     photo: $('#dish-photo'),
     photoLabel: $('#photo-label'),
     photoUpload: $('#photo-upload'),
@@ -75,6 +83,24 @@
     notes: $('#recipe-notes'),
     saveRecipe: $('#save-recipe'),
     saveStatus: $('#save-status'),
+    openAi: $('#open-ai'),
+    aiStatusBadge: $('#ai-status-badge'),
+    aiDialog: $('#ai-dialog'),
+    closeAi: $('#close-ai'),
+    aiForm: $('#ai-form'),
+    aiProvider: $('#ai-provider'),
+    aiModel: $('#ai-model'),
+    aiCustomModelWrap: $('#ai-custom-model-wrap'),
+    aiCustomModel: $('#ai-custom-model'),
+    aiKey: $('#ai-key'),
+    toggleAiKey: $('#toggle-ai-key'),
+    aiEndpoint: $('#ai-endpoint'),
+    testAi: $('#test-ai'),
+    saveAi: $('#save-ai'),
+    aiStatusMsg: $('#ai-status-msg'),
+    aiAnalysisCard: $('#ai-analysis-card'),
+    aiAnalysisTitle: $('#ai-analysis-title'),
+    aiAnalysisSummary: $('#ai-analysis-summary'),
     openLibrary: $('#open-library'),
     libraryCountBadge: $('#library-count-badge'),
     libraryDialog: $('#library-dialog'),
@@ -538,6 +564,134 @@
     syncModes();
   }
 
+  // AI Integration -------------------------------------------------------------------------------
+
+  let aiConfig = ai.loadConfig();
+
+  function updateAiBadge() {
+    if (!elements.aiStatusBadge) return;
+    if (!aiConfig.enabled || aiConfig.provider === 'disabled') {
+      elements.aiStatusBadge.textContent = '離線';
+      elements.aiStatusBadge.style.background = '#83928a';
+    } else if (ai.isConfigured(aiConfig)) {
+      if (aiConfig.provider === 'claude') {
+        const isSonnet55 = aiConfig.model.includes('sonnet-5.5-max');
+        elements.aiStatusBadge.textContent = isSonnet55 ? 'Sonnet 5.5 Max' : 'Claude';
+        elements.aiStatusBadge.style.background = 'var(--amber)';
+      } else {
+        elements.aiStatusBadge.textContent = 'ChatGPT';
+        elements.aiStatusBadge.style.background = 'var(--green-700)';
+      }
+    } else {
+      elements.aiStatusBadge.textContent = aiConfig.provider === 'claude' ? 'Claude' : 'ChatGPT';
+      elements.aiStatusBadge.style.background = 'var(--muted)';
+    }
+  }
+
+  function updateModelOptionsForProvider(provider) {
+    elements.aiModel.replaceChildren();
+    if (provider === 'claude') {
+      elements.aiModel.append(
+        new Option('Claude Sonnet 5.5 Max (claude-sonnet-5.5-max)', 'claude-sonnet-5.5-max'),
+        new Option('Claude 3.5 Sonnet (claude-3-5-sonnet-latest)', 'claude-3-5-sonnet-latest'),
+        new Option('Claude 3.7 Sonnet (claude-3-7-sonnet-latest)', 'claude-3-7-sonnet-latest'),
+        new Option('自訂模型 · Custom model', 'custom')
+      );
+    } else if (provider === 'openai') {
+      elements.aiModel.append(
+        new Option('ChatGPT (gpt-4o-mini)', 'gpt-4o-mini'),
+        new Option('ChatGPT (gpt-4o)', 'gpt-4o'),
+        new Option('ChatGPT (o3-mini)', 'o3-mini'),
+        new Option('自訂模型 · Custom model', 'custom')
+      );
+    } else {
+      elements.aiModel.append(new Option('離線規則模式 · Offline rules', 'disabled'));
+    }
+  }
+
+  function syncAiDialogControls() {
+    elements.aiProvider.value = aiConfig.provider;
+    updateModelOptionsForProvider(aiConfig.provider);
+
+    const isPreset = Array.from(elements.aiModel.options).some((o) => o.value === aiConfig.model);
+    if (isPreset) {
+      elements.aiModel.value = aiConfig.model;
+      elements.aiCustomModelWrap.hidden = true;
+    } else if (aiConfig.provider !== 'disabled') {
+      elements.aiModel.value = 'custom';
+      elements.aiCustomModel.value = aiConfig.model || '';
+      elements.aiCustomModelWrap.hidden = false;
+    } else {
+      elements.aiCustomModelWrap.hidden = true;
+    }
+
+    elements.aiKey.value = aiConfig.apiKey || '';
+    elements.aiEndpoint.value = aiConfig.endpoint || '';
+    elements.aiStatusMsg.hidden = true;
+  }
+
+  function openAiDialog() {
+    syncAiDialogControls();
+    if (typeof elements.aiDialog.showModal === 'function') elements.aiDialog.showModal();
+    else elements.aiDialog.setAttribute('open', '');
+    window.setTimeout(() => elements.aiKey.focus(), 0);
+  }
+
+  function closeAiDialog() {
+    if (typeof elements.aiDialog.close === 'function') elements.aiDialog.close();
+    else elements.aiDialog.removeAttribute('open');
+  }
+
+  function saveAiSettings() {
+    const provider = elements.aiProvider.value;
+    let model = elements.aiModel.value;
+    if (model === 'custom') {
+      model = elements.aiCustomModel.value.trim() || (provider === 'claude' ? 'claude-sonnet-5.5-max' : 'gpt-4o-mini');
+    }
+    const apiKey = elements.aiKey.value.trim();
+    let endpoint = elements.aiEndpoint.value.trim();
+    if (!endpoint) endpoint = ai.DEFAULT_ENDPOINTS[provider] || '';
+
+    aiConfig = {
+      provider,
+      model,
+      apiKey,
+      endpoint,
+      enabled: provider !== 'disabled'
+    };
+
+    ai.saveConfig(aiConfig);
+    updateAiBadge();
+    closeAiDialog();
+    showToast(ui.aiSavedSettings);
+  }
+
+  async function testAiConnection() {
+    const provider = elements.aiProvider.value;
+    let model = elements.aiModel.value;
+    if (model === 'custom') {
+      model = elements.aiCustomModel.value.trim() || (provider === 'claude' ? 'claude-sonnet-5.5-max' : 'gpt-4o-mini');
+    }
+    const apiKey = elements.aiKey.value.trim();
+    let endpoint = elements.aiEndpoint.value.trim();
+    if (!endpoint) endpoint = ai.DEFAULT_ENDPOINTS[provider] || '';
+
+    elements.testAi.disabled = true;
+    elements.aiStatusMsg.className = 'ai-status-msg';
+    elements.aiStatusMsg.textContent = '正在測試連線… Testing connection...';
+    elements.aiStatusMsg.hidden = false;
+
+    const res = await ai.testConnection({ provider, model, apiKey, endpoint });
+    elements.testAi.disabled = false;
+    if (res.success) {
+      elements.aiStatusMsg.className = 'ai-status-msg success';
+      elements.aiStatusMsg.textContent = '✓ ' + res.message;
+    } else {
+      elements.aiStatusMsg.className = 'ai-status-msg error';
+      elements.aiStatusMsg.textContent = '✗ ' + res.message;
+    }
+  }
+
   // Matching the form to the library -------------------------------------------------------------
 
   const MAX_LIBRARY_OPTIONS = 4;
@@ -545,10 +699,36 @@
   // Library recipes keep their own supplied steps; the generic recipe is built from every typed item.
   function recipeForOption(config, option) {
     if (option.kind === 'library') {
-      return library.toAppRecipe(option.candidate.record, config.servings, { config, match: option.candidate });
+      const rec = library.toAppRecipe(option.candidate.record, config.servings, { config, match: option.candidate });
+      if (option.aiMeta && option.aiMeta.reasonZh) {
+        rec.aiReason = [option.aiMeta.reasonZh, option.aiMeta.reasonEn];
+      }
+      return rec;
+    }
+    if (option.kind === 'saved' && option.savedRecipe) {
+      const rec = { ...option.savedRecipe };
+      if (option.aiMeta && option.aiMeta.reasonZh) {
+        rec.aiReason = [option.aiMeta.reasonZh, option.aiMeta.reasonEn];
+      }
+      return rec;
+    }
+    const hasMain = library.splitInput(config.ingredients).length > 0;
+    if (!hasMain) {
+      const fallbackRecord = (option.candidate && option.candidate.record)
+        || libraryData.recipes.find((r) => r.id === 'RC-0109')
+        || libraryData.recipes.find((r) => r._codex_import && r._codex_import.production_visible)
+        || libraryData.recipes[0];
+      const rec = library.toAppRecipe(fallbackRecord, config.servings, { config, match: option.candidate });
+      if (option.aiMeta && option.aiMeta.reasonZh) {
+        rec.aiReason = [option.aiMeta.reasonZh, option.aiMeta.reasonEn];
+      }
+      return rec;
     }
     const recipe = engine.generateRecipe(config);
     recipe.genericNotice = ui.genericChosenNotice;
+    if (option.aiMeta && option.aiMeta.reasonZh) {
+      recipe.aiReason = [option.aiMeta.reasonZh, option.aiMeta.reasonEn];
+    }
     return recipe;
   }
 
@@ -582,14 +762,34 @@
       if (option.kind === 'library') {
         const record = option.candidate.record;
         title.append(...bilingualNodes(record.title_zh_hant, record.title_en));
-        const uses = ui.optionUses(mainCount - option.candidate.unusedMain.length, mainCount);
-        const missing = ui.optionMissing(option.candidate.missing.length);
-        meta.append(...bilingualNodes(`${uses[0]} · ${missing[0]}`, `${uses[1]} · ${missing[1]}`));
+        if (mainCount > 0) {
+          const uses = ui.optionUses(mainCount - option.candidate.unusedMain.length, mainCount);
+          const missing = ui.optionMissing(option.candidate.missing.length);
+          meta.append(...bilingualNodes(`${uses[0]} · ${missing[0]}`, `${uses[1]} · ${missing[1]}`));
+        } else {
+          meta.append(...bilingualNodes(ui.curatedRecommendation[0], ui.curatedRecommendation[1]));
+        }
+      } else if (option.kind === 'saved' && option.savedRecipe) {
+        const record = option.savedRecipe;
+        title.append(...bilingualNodes(record.title, record.titleEn || ''));
+        meta.append(...bilingualNodes('已儲存食譜', 'Saved recipe'));
       } else {
         title.append(...bilingualNodes(ui.optionGenericTitle[0], ui.optionGenericTitle[1]));
         meta.append(...bilingualNodes(ui.optionGenericNote[0], ui.optionGenericNote[1]));
       }
       button.append(title, meta);
+      if (option.aiMeta && option.aiMeta.badgeZh) {
+        const badge = document.createElement('span');
+        badge.className = 'match-option-badge';
+        badge.append(...bilingualNodes(option.aiMeta.badgeZh, option.aiMeta.badgeEn, true));
+        button.append(badge);
+      }
+      if (option.aiMeta && option.aiMeta.reasonZh) {
+        const reason = document.createElement('span');
+        reason.className = 'match-option-ai-reason';
+        reason.append(...bilingualNodes(option.aiMeta.reasonZh, option.aiMeta.reasonEn));
+        button.append(reason);
+      }
       if (active) {
         const flag = document.createElement('span');
         flag.className = 'match-option-flag';
@@ -602,11 +802,225 @@
     elements.matchOptions.hidden = false;
   }
 
+  function selectDishAndShowRecipe(index) {
+    if (!currentOptions || !currentOptions.items || !currentOptions.items[index]) return;
+    currentOptions.active = index;
+    const chosen = recipeForOption(currentOptions.config, currentOptions.items[index]);
+    renderRecipe(chosen);
+    renderOptions();
+    elements.dishPicker.hidden = true;
+    elements.recipeDetailWrap.hidden = false;
+    elements.result.scrollTop = 0;
+    elements.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast(ui.dishPickerLoaded(chosen.title, chosen.titleEn));
+  }
+
+  function renderDishPicker() {
+    elements.dishPickerGrid.replaceChildren();
+    if (!currentOptions || !currentOptions.items || !currentOptions.items.length) {
+      elements.dishPicker.hidden = true;
+      return;
+    }
+    const mainCount = library.splitInput(currentOptions.config.ingredients).length;
+    if (elements.dishPickerTitle) {
+      setBilingual(elements.dishPickerTitle, mainCount > 0 ? ui.dishPickerTitle : ui.dishPickerTitleEmpty);
+    }
+    if (elements.dishPickerSubtitle) {
+      setBilingual(elements.dishPickerSubtitle, mainCount > 0 ? ui.dishPickerSubtitle : ui.dishPickerSubtitleEmpty);
+    }
+    currentOptions.items.forEach((option, index) => {
+      const card = document.createElement('article');
+      card.className = 'dish-card' + (index === 0 ? ' is-top-pick' : '');
+      card.dataset.index = String(index);
+
+      // Head: badges
+      const head = document.createElement('div');
+      head.className = 'dish-card-head';
+      const badges = document.createElement('div');
+      badges.className = 'dish-card-badges';
+
+      const numBadge = document.createElement('span');
+      numBadge.className = 'dish-badge-num';
+      numBadge.textContent = `#${index + 1}`;
+      badges.append(numBadge);
+
+      let families = [];
+      let recordTags = [];
+      let minutes = 30;
+      let toolLabel = ['鑊', 'Wok'];
+      let usesPair = ['材料齊全', 'all ingredients match'];
+      let missingPair = ['', ''];
+      let servingsPair = ui.servings(currentOptions.config.servings || 2);
+      let titleZh = '';
+      let titleEn = '';
+
+      if (option.kind === 'library' && option.candidate && option.candidate.record) {
+        const record = option.candidate.record;
+        titleZh = record.title_zh_hant;
+        titleEn = record.title_en;
+        families = library.getDishFamilies(record);
+        recordTags = library.getRecipeTags(record);
+        minutes = Number(record.total_minutes) || 30;
+        const toolObj = data.tools.find((t) => (record.equipment || []).includes(t.id)) || data.tools[0];
+        toolLabel = [toolObj.short, toolObj.shortEn];
+        if (mainCount > 0) {
+          usesPair = ui.optionUses(mainCount - option.candidate.unusedMain.length, mainCount);
+          missingPair = ui.optionMissing(option.candidate.missing.length);
+        } else {
+          usesPair = ui.curatedRecommendation;
+          missingPair = ['', ''];
+        }
+      } else if (option.kind === 'saved' && option.savedRecipe) {
+        titleZh = option.savedRecipe.title;
+        titleEn = option.savedRecipe.titleEn || '';
+        families = [{ id: 'saved', labelZh: '已儲存', labelEn: 'Saved', icon: '🔖' }];
+        minutes = option.savedRecipe.estimatedMinutes || 30;
+        toolLabel = [option.savedRecipe.tool.short, option.savedRecipe.tool.shortEn];
+        usesPair = ['已儲存配方', 'Saved recipe'];
+      } else {
+        titleZh = ui.optionGenericTitle[0];
+        titleEn = ui.optionGenericTitle[1];
+        families = [{ id: 'homestyle', labelZh: '家常小炒', labelEn: 'Home-style', icon: '🍳' }];
+        const firstTool = Array.from(selectedTools)[0];
+        const toolObj = firstTool ? data.tools.find((t) => t.id === firstTool) : data.tools[0];
+        if (toolObj) toolLabel = [toolObj.short, toolObj.shortEn];
+        usesPair = ['全食材定制', 'Custom full ingredients'];
+      }
+
+      // Add dish family badges
+      if (option.aiMeta && option.aiMeta.dishFamilyZh) {
+        const familyTag = document.createElement('span');
+        familyTag.className = 'dish-tag family';
+        familyTag.append(...bilingualNodes(option.aiMeta.dishFamilyZh, option.aiMeta.dishFamilyEn || option.aiMeta.dishFamilyZh, true));
+        badges.append(familyTag);
+      } else if (families.length) {
+        families.forEach((fam) => {
+          const familyTag = document.createElement('span');
+          familyTag.className = 'dish-tag family' + (fam.id === 'basil' ? ' basil' : '');
+          familyTag.append(...bilingualNodes(`${fam.icon || ''} ${fam.labelZh}`.trim(), fam.labelEn, true));
+          badges.append(familyTag);
+        });
+      }
+
+      // Add Basil aromatic tag if in tags
+      if (recordTags.includes('basil') && !families.some((f) => f.id === 'basil') && (!option.aiMeta || !option.aiMeta.dishFamilyZh || !option.aiMeta.dishFamilyZh.includes('羅勒'))) {
+        const basilBadge = document.createElement('span');
+        basilBadge.className = 'dish-tag basil';
+        basilBadge.append(...bilingualNodes('🌿 九層塔·羅勒', 'Basil aromatic', true));
+        badges.append(basilBadge);
+      }
+
+      // Add AI badge or Top Match badge
+      if (option.aiMeta && option.aiMeta.badgeZh) {
+        const aiBadge = document.createElement('span');
+        aiBadge.className = 'dish-tag ai-pick';
+        aiBadge.append(...bilingualNodes(option.aiMeta.badgeZh, option.aiMeta.badgeEn, true));
+        badges.append(aiBadge);
+      } else if (index === 0) {
+        const topBadge = document.createElement('span');
+        topBadge.className = 'dish-tag ai-pick';
+        const topBadgeText = mainCount > 0 ? ['✦ 最佳配對', 'Top Match'] : ['✦ 精選首選', 'Top Featured'];
+        topBadge.append(...bilingualNodes(topBadgeText[0], topBadgeText[1], true));
+        badges.append(topBadge);
+      }
+
+      head.append(badges);
+
+      // Body
+      const body = document.createElement('div');
+      body.className = 'dish-card-body';
+
+      const titleEl = document.createElement('h3');
+      titleEl.className = 'dish-card-title';
+      titleEl.append(...bilingualNodes(titleZh, titleEn));
+
+      const metaRow = document.createElement('div');
+      metaRow.className = 'dish-card-meta';
+
+      const timeItem = document.createElement('span');
+      timeItem.className = 'dish-meta-item';
+      const timePair = ui.aboutMinutes(minutes);
+      timeItem.append('⏱ ', ...bilingualNodes(timePair[0], timePair[1], true));
+
+      const servingItem = document.createElement('span');
+      servingItem.className = 'dish-meta-item';
+      servingItem.append('👥 ', ...bilingualNodes(servingsPair[0], servingsPair[1], true));
+
+      const toolItem = document.createElement('span');
+      toolItem.className = 'dish-meta-item';
+      toolItem.append('🥘 ', ...bilingualNodes(toolLabel[0], toolLabel[1], true));
+
+      const usesItem = document.createElement('span');
+      usesItem.className = 'dish-meta-item';
+      if (missingPair[0]) {
+        usesItem.append('✓ ', ...bilingualNodes(`${usesPair[0]} · ${missingPair[0]}`, `${usesPair[1]} · ${missingPair[1]}`, true));
+      } else {
+        usesItem.append('✓ ', ...bilingualNodes(usesPair[0], usesPair[1], true));
+      }
+
+      metaRow.append(timeItem, servingItem, toolItem, usesItem);
+      body.append(titleEl, metaRow);
+
+      // Reason
+      let reasonZh = '';
+      let reasonEn = '';
+      if (option.aiMeta && option.aiMeta.reasonZh) {
+        reasonZh = option.aiMeta.reasonZh;
+        reasonEn = option.aiMeta.reasonEn;
+      } else if (option.kind === 'library' && option.candidate && option.candidate.record) {
+        const record = option.candidate.record;
+        if (mainCount > 0) {
+          reasonZh = `符合你所選的${record.flavor_name_zh_hant || ''}風味，有效利用你的食材，烹調快捷順手。`;
+          reasonEn = `Matches your desired flavor profile and utilizes your pantry ingredients efficiently.`;
+        } else {
+          const famName = families.length ? families[0].labelZh : '廣東';
+          const famNameEn = families.length ? families[0].labelEn : 'Cantonese';
+          reasonZh = `精選經典${famName}名菜，食材容易準備，滋味道地濃郁。`;
+          reasonEn = `Classic ${famNameEn} dish, easy to source ingredients and bursting with authentic flavor.`;
+        }
+      } else {
+        reasonZh = ui.optionGenericNote[0];
+        reasonEn = ui.optionGenericNote[1];
+      }
+
+      if (reasonZh) {
+        const reasonBox = document.createElement('div');
+        reasonBox.className = 'dish-card-reason';
+        const reasonLead = document.createElement('strong');
+        reasonLead.append(...bilingualNodes('💡 推薦說明：', 'Why this dish: ', true));
+        const reasonText = document.createElement('span');
+        reasonText.append(...bilingualNodes(reasonZh, reasonEn));
+        reasonBox.append(reasonLead, reasonText);
+        body.append(reasonBox);
+      }
+
+      // Foot: Action button
+      const foot = document.createElement('div');
+      foot.className = 'dish-card-foot';
+      const btn = createButton('primary-button pick-dish-btn', [
+        `✦ ${ui.dishPickerSelectBtn[0]}`,
+        ui.dishPickerSelectBtn[1]
+      ], {
+        'data-index': String(index)
+      });
+      foot.append(btn);
+
+      card.append(head, body, foot);
+      card.addEventListener('click', (e) => {
+        selectDishAndShowRecipe(index);
+      });
+
+      elements.dishPickerGrid.append(card);
+    });
+  }
+
   function showOption(index) {
     if (!currentOptions || index === currentOptions.active || !currentOptions.items[index]) return;
     currentOptions.active = index;
     renderRecipe(recipeForOption(currentOptions.config, currentOptions.items[index]));
     renderOptions();
+    elements.dishPicker.hidden = true;
+    elements.recipeDetailWrap.hidden = false;
     elements.result.scrollTop = 0;
     if (window.matchMedia('(max-width: 1120px)').matches) {
       elements.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -614,30 +1028,129 @@
     showToast(ui.optionSwitched);
   }
 
-  function generate(options) {
+  async function generate(options) {
     const shouldScroll = Boolean(options && options.scroll);
+    const promptChoice = Boolean(options && options.promptChoice);
     try {
       const config = getFormConfig();
-      // Without a main ingredient the generator below reports the bilingual "enter an ingredient" error.
-      const ranked = library.splitInput(config.ingredients).length
-        ? library.rankRecipes(libraryData.recipes, config)
-        : [];
+      const hasMainInputs = library.splitInput(config.ingredients).length > 0;
+      let ranked = library.rankRecipes(libraryData.recipes, config);
+      if (!ranked.length && !hasMainInputs) {
+        ranked = library.recommendRecipes(libraryData.recipes, { ...config, dietaryNeeds: '' });
+      }
+
+      // Check if AI is configured and enabled
+      if (ai.isConfigured(aiConfig)) {
+        showToast(ui.aiAnalyzing);
+        const submitBtn = elements.form.querySelector('button[type="submit"]');
+        let origBtnHtml = '';
+        if (submitBtn) {
+          origBtnHtml = submitBtn.innerHTML;
+          submitBtn.disabled = true;
+          submitBtn.innerHTML = '<span>✦ 正在分析食材… · Analyzing...</span>';
+        }
+
+        try {
+          const aiResult = await ai.analyzeAndRank({
+            aiConfig,
+            formConfig: config,
+            rankedCandidates: ranked,
+            savedRecipes: readSavedRecipes(),
+            libraryData
+          });
+
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = origBtnHtml;
+          }
+
+          if (aiResult && aiResult.success && aiResult.items && aiResult.items.length) {
+            currentOptions = { config, items: aiResult.items, active: aiResult.active || 0 };
+
+            if (aiResult.analysis && (aiResult.analysis.analysisZh || aiResult.analysis.analysisEn)) {
+              setBilingual(elements.aiAnalysisSummary, [
+                aiResult.analysis.analysisZh,
+                aiResult.analysis.analysisEn
+              ]);
+              elements.aiAnalysisCard.hidden = false;
+            } else {
+              elements.aiAnalysisCard.hidden = true;
+            }
+
+            elements.formError.hidden = true;
+            saveDraft();
+
+            if (promptChoice) {
+              renderDishPicker();
+              elements.dishPicker.hidden = false;
+              elements.recipeDetailWrap.hidden = true;
+              showToast(ui.dishPickerCount(aiResult.items.length));
+              if (shouldScroll) {
+                elements.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+              return null;
+            }
+
+            const chosen = recipeForOption(config, aiResult.items[currentOptions.active]);
+            elements.dishPicker.hidden = true;
+            elements.recipeDetailWrap.hidden = false;
+            renderRecipe(chosen);
+            renderOptions();
+            const providerName = aiConfig.provider === 'claude' ? 'Claude' : 'ChatGPT';
+            showToast(ui.aiMatchedNotice(providerName, aiConfig.model));
+            if (shouldScroll && window.matchMedia('(max-width: 1120px)').matches) {
+              elements.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+            return chosen;
+          }
+        } catch (aiErr) {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = origBtnHtml;
+          }
+          console.warn('AI matching failed, falling back to offline rules:', aiErr);
+          showToast(ui.aiFallbackUsed);
+        }
+      }
+
+      elements.aiAnalysisCard.hidden = true;
       let recipe;
       if (ranked.length) {
-        const items = ranked.slice(0, MAX_LIBRARY_OPTIONS).map((candidate) => ({ kind: 'library', candidate }));
-        items.push({ kind: 'generic' });
+        const maxOptions = hasMainInputs ? MAX_LIBRARY_OPTIONS : 6;
+        const items = ranked.slice(0, maxOptions).map((candidate) => ({ kind: 'library', candidate }));
+        if (hasMainInputs) {
+          items.push({ kind: 'generic' });
+        }
         currentOptions = { config, items, active: 0 };
+
+        if (promptChoice) {
+          elements.formError.hidden = true;
+          saveDraft();
+          renderDishPicker();
+          elements.dishPicker.hidden = false;
+          elements.recipeDetailWrap.hidden = true;
+          showToast(ui.dishPickerCount(items.length));
+          if (shouldScroll) {
+            elements.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+          return null;
+        }
+
         recipe = recipeForOption(config, items[0]);
       } else {
         currentOptions = null;
         recipe = engine.generateRecipe(config);
         recipe.genericNotice = fallbackNotice(config);
       }
+      elements.dishPicker.hidden = true;
+      elements.recipeDetailWrap.hidden = false;
       elements.formError.hidden = true;
       saveDraft();
       renderRecipe(recipe);
       renderOptions();
-      if (shouldScroll && ranked.length) showToast(ui.libraryRecipeMatched);
+      if (shouldScroll && ranked.length) {
+        showToast(hasMainInputs ? ui.libraryRecipeMatched : ui.emptyInputToast);
+      }
       if (shouldScroll && window.matchMedia('(max-width: 1120px)').matches) {
         elements.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
@@ -906,7 +1419,14 @@
 
   elements.form.addEventListener('submit', (event) => {
     event.preventDefault();
-    generate({ scroll: true });
+    generate({ scroll: true, promptChoice: true });
+  });
+
+  elements.reopenDishPicker.addEventListener('click', () => {
+    renderDishPicker();
+    elements.dishPicker.hidden = false;
+    elements.recipeDetailWrap.hidden = true;
+    elements.dishPicker.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
   elements.flavorGrid.addEventListener('click', (event) => {
@@ -1082,9 +1602,57 @@
     if (event.key === STORAGE_KEY) updateSavedCount();
   });
 
+  elements.openAi.addEventListener('click', openAiDialog);
+  elements.closeAi.addEventListener('click', closeAiDialog);
+  elements.aiDialog.addEventListener('click', (event) => {
+    if (event.target === elements.aiDialog) closeAiDialog();
+  });
+  elements.aiProvider.addEventListener('change', () => {
+    updateModelOptionsForProvider(elements.aiProvider.value);
+    elements.aiCustomModelWrap.hidden = elements.aiModel.value !== 'custom';
+    if (!elements.aiEndpoint.value) {
+      elements.aiEndpoint.value = ai.DEFAULT_ENDPOINTS[elements.aiProvider.value] || '';
+    }
+  });
+  elements.aiModel.addEventListener('change', () => {
+    elements.aiCustomModelWrap.hidden = elements.aiModel.value !== 'custom';
+    if (elements.aiModel.value === 'custom') elements.aiCustomModel.focus();
+  });
+  elements.toggleAiKey.addEventListener('click', () => {
+    const isPass = elements.aiKey.type === 'password';
+    elements.aiKey.type = isPass ? 'text' : 'password';
+    setBilingual(elements.toggleAiKey, isPass ? ['隱藏', 'Hide'] : ['顯示', 'Show'], true);
+  });
+  elements.testAi.addEventListener('click', testAiConnection);
+  elements.saveAi.addEventListener('click', saveAiSettings);
+  elements.aiForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveAiSettings();
+  });
+
+  async function checkServerHealth() {
+    try {
+      const res = await fetch('/api/health');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.hasServerKey && !aiConfig.apiKey) {
+          aiConfig.hasServerKey = true;
+          aiConfig.provider = data.defaultProvider || 'claude';
+          aiConfig.model = data.defaultModel || 'claude-sonnet-5.5-max';
+          aiConfig.endpoint = '/api/ai';
+          updateAiBadge();
+        }
+      }
+    } catch (_) {
+      // Running as file:// or without backend proxy
+    }
+  }
+
   populateControls();
   populateLibraryControls();
   restoreDraft();
   updateSavedCount();
+  updateAiBadge();
+  checkServerHealth();
   generate({ scroll: false });
 })();

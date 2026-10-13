@@ -7,6 +7,7 @@ const data = require('../dist/recipe-data.js');
 const engine = require('../dist/recipe-engine.js');
 const libraryData = require('../dist/recipe-library-data.js');
 const library = require('../dist/recipe-library.js');
+const ai = require('../dist/recipe-ai.js');
 
 const root = path.resolve(__dirname, '..');
 let passed = 0;
@@ -299,7 +300,7 @@ test('every local static reference exists', () => {
 });
 
 test('browser scripts have valid JavaScript syntax', () => {
-  ['recipe-data.js', 'recipe-engine.js', 'recipe-library-data.js', 'recipe-library.js', 'app.js'].forEach((file) => {
+  ['recipe-data.js', 'recipe-engine.js', 'recipe-library-data.js', 'recipe-library.js', 'recipe-ai.js', 'app.js'].forEach((file) => {
     const source = fs.readFileSync(path.join(root, 'dist', file), 'utf8');
     assert.doesNotThrow(() => new Function(source), file);
   });
@@ -661,5 +662,283 @@ test('the example in the page really is a complete match', () => {
   assert.deepEqual(best.unusedInputs, []);
 });
 
+// AI Integration (Claude + ChatGPT) ---------------------------------------------------------------
+
+test('RecipeAI loads with defaults configured for Claude Sonnet 5.5 Max', () => {
+  assert.equal(ai.DEFAULT_CONFIG.provider, 'claude');
+  assert.equal(ai.DEFAULT_CONFIG.model, 'claude-sonnet-5.5-max');
+  assert.equal(ai.DEFAULT_CONFIG.endpoint, 'https://api.anthropic.com');
+  assert.ok(ai.PRESET_MODELS.claude.some((m) => m.id === 'claude-sonnet-5.5-max'));
+  assert.ok(ai.PRESET_MODELS.claude.some((m) => m.id === 'claude-3-5-sonnet-latest'));
+  assert.ok(ai.PRESET_MODELS.openai.some((m) => m.id === 'gpt-4o-mini'));
+});
+
+test('RecipeAI config persistence and validation works with storage', () => {
+  const mockStorage = {
+    _data: {},
+    getItem(k) { return this._data[k] || null; },
+    setItem(k, v) { this._data[k] = String(v); }
+  };
+  const initial = ai.loadConfig(mockStorage);
+  assert.equal(initial.provider, 'claude');
+  assert.equal(initial.model, 'claude-sonnet-5.5-max');
+  assert.equal(ai.isConfigured(initial), false);
+
+  ai.saveConfig({ provider: 'claude', model: 'claude-sonnet-5.5-max', apiKey: 'sk-ant-test123', enabled: true }, mockStorage);
+  const loaded = ai.loadConfig(mockStorage);
+  assert.equal(loaded.apiKey, 'sk-ant-test123');
+  assert.equal(ai.isConfigured(loaded), true);
+});
+
+test('RecipeAI cleans markdown code fences from JSON output', () => {
+  const fenced = '```json\n{\n  "status": "ok",\n  "count": 5\n}\n```';
+  assert.deepEqual(ai.cleanJsonText(fenced), { status: 'ok', count: 5 });
+  const raw = '{"status":"ok"}';
+  assert.deepEqual(ai.cleanJsonText(raw), { status: 'ok' });
+  const surrounding = 'Here is the JSON you requested:\n{"choice":"library"}\nHope this helps!';
+  assert.deepEqual(ai.cleanJsonText(surrounding), { choice: 'library' });
+});
+
+test('RecipeAI prompt builder formats candidate recipes and user inputs', () => {
+  const form = matchConfig({ ingredients: '雞腿肉', seasonings: '豉油、薑' });
+  const candidates = [{ record: { id: 'RC-0139', title_zh_hant: '薑蔥蒸雞', title_en: 'Steamed chicken' } }];
+  const saved = [];
+  const { systemPrompt, userPrompt } = ai.buildPrompts(form, candidates, saved);
+  assert.match(systemPrompt, /今晚食乜？/);
+  assert.match(systemPrompt, /allOptions/);
+  assert.match(userPrompt, /雞腿肉/);
+  assert.match(userPrompt, /RC-0139/);
+});
+
+test('RecipeAI callClaude sends Anthropic browser headers and handles responses', async () => {
+  let capturedHeaders = null;
+  let capturedBody = null;
+  const mockFetch = async (url, opts) => {
+    capturedHeaders = opts.headers;
+    capturedBody = JSON.parse(opts.body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        content: [{ type: 'text', text: JSON.stringify({ choice: 'library', recipeId: 'RC-0158' }) }]
+      })
+    };
+  };
+
+  const res = await ai.callClaude({
+    apiKey: 'sk-ant-api01',
+    model: 'claude-sonnet-5.5-max',
+    endpoint: 'https://api.anthropic.com',
+    systemPrompt: 'sys',
+    userPrompt: 'usr',
+    fetchFn: mockFetch
+  });
+
+  assert.equal(res.choice, 'library');
+  assert.equal(capturedHeaders['x-api-key'], 'sk-ant-api01');
+  assert.equal(capturedHeaders['anthropic-dangerous-direct-browser-access'], 'true');
+  assert.equal(capturedHeaders['anthropic-version'], '2023-06-01');
+  assert.equal(capturedBody.model, 'claude-sonnet-5.5-max');
+});
+
+test('RecipeAI callOpenAI sends Bearer headers and handles ChatGPT responses', async () => {
+  let capturedHeaders = null;
+  let capturedBody = null;
+  const mockFetch = async (url, opts) => {
+    capturedHeaders = opts.headers;
+    capturedBody = JSON.parse(opts.body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({ choice: 'library', recipeId: 'RC-0158' }) } }]
+      })
+    };
+  };
+
+  const res = await ai.callOpenAI({
+    apiKey: 'sk-open-test',
+    model: 'gpt-4o-mini',
+    endpoint: 'https://api.openai.com',
+    systemPrompt: 'sys',
+    userPrompt: 'usr',
+    fetchFn: mockFetch
+  });
+
+  assert.equal(res.choice, 'library');
+  assert.equal(capturedHeaders['authorization'], 'Bearer sk-open-test');
+  assert.equal(capturedBody.model, 'gpt-4o-mini');
+});
+
+test('RecipeAI analyzeAndRank presents all possible recipes and AI rationale', async () => {
+  const form = matchConfig({ ingredients: '牛肉、菜心', seasonings: '蒜蓉、生抽' });
+  const candidates = library.rankRecipes(libraryData.recipes, form);
+
+  const mockFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          understood: { ingredients: ['牛肉', '菜心'], cuisine: 'cantonese' },
+          analysisZh: '牛肉鮮嫩，配合菜心爽脆，鑊氣快炒最能鎖住肉汁同蔬菜甜味。',
+          analysisEn: 'Tender beef paired with crisp choy sum, best quick stir-fried to preserve juices and sweetness.',
+          choice: 'library',
+          recipeId: 'RC-0158',
+          reasonZh: '經典廣東家常配搭，材料全部齊全。',
+          reasonEn: 'Classic Cantonese pairing, all ingredients match.',
+          allOptions: [
+            {
+              id: 'RC-0158',
+              kind: 'library',
+              titleZh: '菜心炒牛肉',
+              titleEn: 'Stir-fried beef with choy sum',
+              badgeZh: 'AI 推薦首選',
+              badgeEn: 'AI Top Pick',
+              reasonZh: '用晒你嘅牛肉同菜心，15 分鐘快炒上碟。',
+              reasonEn: 'Uses all your beef and choy sum, quick 15 min stir-fry.'
+            },
+            {
+              id: 'generic',
+              kind: 'generic',
+              titleZh: '通用家常小菜',
+              titleEn: 'Custom Home Stir-fry',
+              badgeZh: 'AI 定制',
+              badgeEn: 'AI Custom',
+              reasonZh: '按你現有食材自由組合。',
+              reasonEn: 'Freely combined from your kitchen ingredients.'
+            }
+          ]
+        })
+      }]
+    })
+  });
+
+  const aiResult = await ai.analyzeAndRank({
+    aiConfig: { provider: 'claude', model: 'claude-sonnet-5.5-max', apiKey: 'test', enabled: true },
+    formConfig: form,
+    rankedCandidates: candidates,
+    savedRecipes: [],
+    libraryData,
+    fetchFn: mockFetch
+  });
+
+  assert.equal(aiResult.success, true);
+  assert.match(aiResult.analysis.analysisZh, /牛肉/);
+  assert.match(aiResult.analysis.analysisEn, /beef/i);
+  assert.ok(aiResult.items.length >= 2, 'presents all possible recipes');
+  assert.equal(aiResult.items[0].kind, 'library');
+  assert.equal(aiResult.items[0].candidate.record.id, 'RC-0158');
+  assert.equal(aiResult.items[0].aiMeta.badgeZh, 'AI 推薦首選');
+  assert.ok(aiResult.items.some((item) => item.kind === 'generic'), 'includes generic option');
+});
+
+test('all 1,000 library recipes have dish families, flavor, method and protein tags', () => {
+  assert.equal(libraryData.recipes.length, 1000);
+  assert.ok(libraryData.recipes.every((r) => Array.isArray(r.tags) && r.tags.length > 0), 'Every recipe has tags');
+
+  const basilRecipes = libraryData.recipes.filter((r) => r.tags.includes('basil'));
+  assert.ok(basilRecipes.length >= 50, 'Has recipes tagged with basil family');
+  assert.ok(basilRecipes.some((r) => r.id === 'RC-0301'));
+
+  const cantoneseRecipes = libraryData.recipes.filter((r) => r.tags.includes('cantonese'));
+  assert.equal(cantoneseRecipes.length, 100, 'All 100 editorial recipes tagged as cantonese');
+
+  const hakkaRecipes = libraryData.recipes.filter((r) => r.tags.includes('hakka'));
+  assert.ok(hakkaRecipes.length >= 4, 'Has recipes tagged as hakka');
+
+  const chaChaanTengRecipes = libraryData.recipes.filter((r) => r.tags.includes('cha_chaan_teng'));
+  assert.ok(chaChaanTengRecipes.length >= 8, 'Has recipes tagged as cha_chaan_teng');
+
+  // Verify dimension tags presence
+  assert.ok(libraryData.recipes.some((r) => r.tags.some((t) => t.startsWith('flavor:'))), 'Has flavor tags');
+  assert.ok(libraryData.recipes.some((r) => r.tags.some((t) => t.startsWith('method:'))), 'Has method tags');
+  assert.ok(libraryData.recipes.some((r) => r.tags.some((t) => t.startsWith('protein:'))), 'Has protein tags');
+});
+
+test('RecipeLibrary maps dish families and basil concept accurately', () => {
+  const rc301 = libraryData.recipes.find((r) => r.id === 'RC-0301');
+  const families301 = library.getDishFamilies(rc301);
+  assert.ok(families301.some((f) => f.id === 'basil'), 'RC-0301 has basil family');
+
+  const rc103 = libraryData.recipes.find((r) => r.id === 'RC-0103');
+  const families103 = library.getDishFamilies(rc103);
+  assert.ok(families103.some((f) => f.id === 'cantonese'), 'RC-0103 has cantonese family');
+
+  // Verify foodConcepts basil mapping
+  const conceptsZh = library.conceptsOf('九層塔');
+  const conceptsEn = library.conceptsOf('basil');
+  assert.ok(conceptsZh.has('basil'), '九層塔 maps to basil concept');
+  assert.ok(conceptsEn.has('basil'), 'basil maps to basil concept');
+});
+
+test('RecipeAI prompt builder incorporates dish families, tags, and flavor dimensions', () => {
+  const form = matchConfig({ ingredients: '九層塔、雞肉', seasonings: '生抽、米酒' });
+  const candidates = library.rankRecipes(libraryData.recipes, form);
+  const { systemPrompt, userPrompt } = ai.buildPrompts(form, candidates, []);
+
+  assert.match(systemPrompt, /Dish Families/i);
+  assert.match(systemPrompt, /Flavor Dimensions/i);
+  assert.match(systemPrompt, /Basil/i);
+  assert.match(userPrompt, /tags/);
+});
+
+test('dish picker interface elements exist and support selecting before showing', () => {
+  const html = fs.readFileSync(path.join(root, 'dist', 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'dist', 'app.js'), 'utf8');
+
+  ['dish-picker', 'dish-picker-title', 'dish-picker-grid', 'recipe-detail-wrap', 'dish-picker-bar', 'reopen-dish-picker'].forEach((id) => {
+    assert.match(html, new RegExp(`id="${id}"`), `HTML contains #${id}`);
+    assert.match(app, new RegExp(`'#${id}'`), `app.js contains selector #${id}`);
+  });
+
+  assert.ok(app.includes('renderDishPicker'), 'app.js defines renderDishPicker');
+  assert.ok(app.includes('selectDishAndShowRecipe'), 'app.js defines selectDishAndShowRecipe');
+  assert.ok(data.ui.dishPickerTitle, 'dishPickerTitle exists in ui');
+  assert.ok(data.ui.dishPickerSelectBtn, 'dishPickerSelectBtn exists in ui');
+  assert.ok(data.ui.dishPickerReopen, 'dishPickerReopen exists in ui');
+});
+
+test('shows proper recipes even when there is no user input or choices', () => {
+  // 1. Completely empty config (no ingredients, seasonings, choices)
+  const emptyResults = library.rankRecipes(libraryData.recipes, {});
+  assert.ok(Array.isArray(emptyResults) && emptyResults.length >= 5, 'Returns 5+ proper recipes on empty config');
+  emptyResults.forEach((candidate) => {
+    assert.ok(candidate.record, 'Candidate contains a recipe record');
+    assert.ok(candidate.record.title_zh_hant, 'Recipe has Chinese title');
+    assert.ok(candidate.record.title_en, 'Recipe has English title');
+    assert.ok(Array.isArray(candidate.record.ingredients) && candidate.record.ingredients.length > 0, 'Recipe has ingredients');
+    assert.ok(Array.isArray(candidate.record.steps_zh_hant) && candidate.record.steps_zh_hant.length > 0, 'Recipe has Chinese steps');
+    assert.ok(Array.isArray(candidate.record.steps_en) && candidate.record.steps_en.length > 0, 'Recipe has English steps');
+    assert.equal(candidate.isRecommendation, true, 'Marked as recommendation');
+  });
+
+  // 2. Converted to app recipe produces full recipe view with recommendation notice
+  const topPick = emptyResults[0];
+  const appRecipe = library.toAppRecipe(topPick.record, 2, { match: topPick });
+  assert.ok(appRecipe.title, 'App recipe has title');
+  assert.ok(appRecipe.ingredients.length > 0, 'App recipe has ingredients');
+  assert.ok(appRecipe.steps.length > 0, 'App recipe has steps');
+  assert.ok(appRecipe.importedMeta.matchNotice, 'Has matchNotice');
+  assert.match(appRecipe.importedMeta.matchNotice[0], /精選食譜推薦/);
+  assert.match(appRecipe.importedMeta.matchNotice[1], /Curated recommendation/i);
+  assert.doesNotMatch(appRecipe.importedMeta.matchNotice[1], CJK, 'No CJK in English matchNotice');
+
+  // 3. User choice filtering without ingredients still works
+  const gingerScallion = library.rankRecipes(libraryData.recipes, { flavor: 'ginger-scallion' });
+  assert.ok(gingerScallion.length > 0);
+  assert.ok(/薑|蔥|ginger|scallion/i.test(`${gingerScallion[0].record.title_zh_hant} ${gingerScallion[0].record.title_en}`));
+
+  // 4. Form in HTML allows empty submission (no required attribute on ingredients textarea)
+  const html = fs.readFileSync(path.join(root, 'dist', 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /<textarea id="ingredients"[^>]*required/i, 'ingredients textarea has no required attribute');
+
+  // 5. app.js handles empty ingredients without throwing error
+  const app = fs.readFileSync(path.join(root, 'dist', 'app.js'), 'utf8');
+  assert.ok(app.includes('library.recommendRecipes'), 'app.js references recommendRecipes fallback');
+});
+
 process.stdout.write(`\nRESULT: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;
+
