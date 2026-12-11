@@ -117,7 +117,7 @@
   // so a wrong translation cannot appear for look-alike words such as 牛油果 (avocado) vs 牛 (beef).
   const glossaryRows = [
     ['雞肉', 'chicken', 'chicken meat'],
-    ['雞腿肉', 'chicken thigh', '雞腿', 'chicken thighs'],
+    ['雞腿肉', 'chicken thigh', '雞腿', '雞髀', 'chicken thighs'],
     ['雞胸肉', 'chicken breast', '雞胸', 'chicken breasts'],
     ['雞翼', 'chicken wings', '雞翅', 'chicken wing'],
     ['雞蛋', 'egg', '蛋', 'eggs', '雞春'],
@@ -159,7 +159,7 @@
     ['杏仁', 'almonds', 'almond'],
     ['腰果', 'cashews', 'cashew'],
     ['合桃', 'walnuts', 'walnut', '核桃'],
-    ['白飯', 'steamed rice', 'rice', 'cooked rice', 'white rice', '飯'],
+    ['白飯', 'steamed rice', 'rice', 'cooked rice', 'white rice', '飯', '冷飯', '隔夜飯', 'leftover rice'],
     ['米', 'uncooked rice', 'raw rice', '大米'],
     ['糙米', 'brown rice'],
     ['意粉', 'pasta', 'spaghetti', '意大利粉', '意麵'],
@@ -204,6 +204,18 @@
     ['四季豆', 'green beans', 'string beans'],
     ['豆苗', 'pea shoots'],
     ['豆芽', 'bean sprouts', '芽菜', 'beansprouts'],
+    ['午餐肉', 'luncheon meat', 'spam', '餐肉'],
+    ['臘腸', 'Chinese sausage', 'lap cheong'],
+    ['金針菇', 'enoki mushrooms', 'enoki', '金菇'],
+    ['杏鮑菇', 'king oyster mushrooms', '雞髀菇'],
+    ['白蘿蔔', 'daikon', 'white radish', '蘿蔔'],
+    ['蓮藕', 'lotus root'],
+    ['苦瓜', 'bitter melon', '涼瓜'],
+    ['通菜', 'water spinach', '空心菜', 'ong choy'],
+    ['粉絲', 'glass noodles', 'cellophane noodles', 'mung bean vermicelli'],
+    ['豆卜', 'tofu puffs', 'fried tofu puffs'],
+    ['腐竹', 'beancurd sticks', 'tofu skin', '腐皮'],
+    ['蝦米', 'dried shrimp'],
     ['牛油果', 'avocado', 'avocados'],
     ['檸檬', 'lemon', 'lemons'],
     ['青檸', 'lime', 'limes'],
@@ -354,7 +366,16 @@
     dishPickerLoaded: (zh, en) => [`已載入「${zh}」完整食譜。`, `Loaded full recipe for "${en || zh}".`],
     curatedRecommendation: ['精選推薦', 'Curated recommendation'],
     emptyInputToast: ['已為你推薦精選名菜。', 'Recommended featured dishes loaded.'],
-    emptyInputNotice: ['精選推薦：未指定食材，已為你推薦經典招牌菜。', 'Curated pick: No specific ingredients entered; showing a classic signature dish for you.']
+    emptyInputNotice: ['精選推薦：未指定食材，已為你推薦經典招牌菜。', 'Curated pick: No specific ingredients entered; showing a classic signature dish for you.'],
+    aiProviderCloudflare: ['內置雲端 AI 大廚（免金鑰）', 'Built-in Cloud AI Chef (no key needed)'],
+    aiProviderGemini: ['Google Gemini 模型', 'Google Gemini model'],
+    aiProviderGrok: ['xAI Grok 模型', 'xAI Grok model'],
+    chefAdviceKicker: ['大廚智能建議', 'Chef smart advice'],
+    chefAdviceTitle: ['手頭食材分析與煮食貼士', 'Pantry analysis and cooking advice'],
+    smartCustomTitle: ['手頭食材度身食譜', 'Tailored pantry recipe'],
+    smartCustomBadge: ['✦ 手頭食材度身配搭', 'Tailored to your pantry'],
+    smartCustomNote: ['按你手頭每樣食材嘅特性同熟度次序編排步驟，並附上調味同替換貼士。', 'Steps staged for the exact ingredients you have on hand, with seasoning and substitution tips.'],
+    pantryPresetLoaded: ['已載入食材組合並完成智能分析。', 'Loaded pantry items and generated smart recommendations.']
   };
 
   return {

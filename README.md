@@ -1,6 +1,6 @@
 # 今晚食乜？Recipe Generator
 
-A simple, offline-capable recipe generator in **Cantonese and English** (Cantonese first, English beneath or beside it). It turns the ingredients and seasonings you enter into a practical gram-based recipe using local rules—no account, API key, package installation, or internet connection is required.
+A buildless, bilingual recipe advisor and generator in **Cantonese and English** (Cantonese first, English beneath or beside it). Enter whatever ingredients and seasonings you have at hand—as a comma list or natural sentence—and it gives **smart culinary advice** (cooking order, heat secrets, household substitutions, and zero-waste tips) plus **complete gram-based recipes** powered out of the box by a built-in **Cloud AI Chef** (with instant offline smart-rules fallback).
 
 Live site: https://tonight-recipe-generator.onrender.com
 
@@ -16,8 +16,11 @@ Or open `dist/index.html` in a modern browser.
 
 ## What works
 
-- Cantonese + English throughout: every label, recipe, step, warning, budget tip and message shows both languages
-- Ingredient and seasoning input in either language, including optional explicit amounts such as `雞肉 300g` or `chicken 300g`
+- Cantonese + English throughout: every label, recipe, step, chef tip, warning, budget tip and message shows both languages
+- Built-in **Cloud AI Chef** works out of the box with no API key required (Cloudflare Workers AI), plus optional support for your own **Claude**, **ChatGPT (OpenAI)**, **Google Gemini**, or **xAI Grok** API keys, and full **Offline Smart Rules** fallback
+- Smart pantry understanding: type comma lists (`番茄、雞蛋`, `salmon, broccoli, rice`) or natural sentences (`我有兩隻雞蛋同埋鮮蝦配少少蔥，唔要辣`), plus one-click pantry example chips
+- **Chef Smart Advice** on every search and recipe: tailored cooking-order & heat techniques, practical household substitutions for missing sauces, and zero-waste ways to use every item on hand
+- **Tailored Custom Recipes + 100-Dish Cantonese Editorial Library**: generates bespoke step-by-step home recipes whenever library classics do not cover your exact fridge items, and enforces primary-protein guardrails so missing-meat dishes are never falsely suggested
 - More than 30 cuisine choices across major world regions
 - 12 flavor profiles
 - Wok, rice cooker, steamer, pot, oven, and air-fryer methods

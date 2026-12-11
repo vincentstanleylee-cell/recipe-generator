@@ -38,10 +38,14 @@
     matchOptionList: $('#match-option-list'),
     formError: $('#form-error'),
     loadExample: $('#load-example'),
+    pantryPresets: $('#pantry-presets'),
     result: $('#recipe-result'),
     dishPicker: $('#dish-picker'),
     dishPickerTitle: $('#dish-picker-title'),
     dishPickerSubtitle: $('#dish-picker-subtitle'),
+    pickerAdviceCard: $('#picker-advice-card'),
+    pickerAdviceSummary: $('#picker-advice-summary'),
+    pickerAdviceList: $('#picker-advice-list'),
     dishPickerGrid: $('#dish-picker-grid'),
     recipeDetailWrap: $('#recipe-detail-wrap'),
     dishPickerBar: $('#dish-picker-bar'),
@@ -92,6 +96,7 @@
     aiModel: $('#ai-model'),
     aiCustomModelWrap: $('#ai-custom-model-wrap'),
     aiCustomModel: $('#ai-custom-model'),
+    aiKeyWrap: $('#ai-key-wrap'),
     aiKey: $('#ai-key'),
     toggleAiKey: $('#toggle-ai-key'),
     aiEndpoint: $('#ai-endpoint'),
@@ -101,6 +106,7 @@
     aiAnalysisCard: $('#ai-analysis-card'),
     aiAnalysisTitle: $('#ai-analysis-title'),
     aiAnalysisSummary: $('#ai-analysis-summary'),
+    aiAdviceList: $('#ai-advice-list'),
     openLibrary: $('#open-library'),
     libraryCountBadge: $('#library-count-badge'),
     libraryDialog: $('#library-dialog'),
@@ -393,7 +399,12 @@
       copy.append(name);
       const gloss = glossFor(item);
       if (gloss) copy.append(textSpan('item-gloss', gloss, CJK.test(gloss) ? 'zh-Hant-HK' : 'en'));
-      if (item.inferred || item.suggested) {
+      if (item.noteZh || item.noteEn) {
+        const prepNote = document.createElement('small');
+        prepNote.className = 'item-note';
+        prepNote.append(...bilingualNodes(item.noteZh || item.noteEn, item.noteZh ? item.noteEn : '', true));
+        copy.append(prepNote);
+      } else if (item.inferred || item.suggested) {
         const note = document.createElement('small');
         note.className = 'item-note';
         const pair = item.suggested ? ui.suggestedNote : ui.estimatedNote;
@@ -509,6 +520,35 @@
     elements.saveStatus.textContent = '';
   }
 
+  function renderChefAdviceBox(cardEl, summaryEl, listEl, advice) {
+    if (!cardEl || !summaryEl || !listEl) return;
+    if (!advice || (!advice.summaryZh && !advice.summaryEn && (!Array.isArray(advice.tips) || !advice.tips.length))) {
+      cardEl.hidden = true;
+      return;
+    }
+    if (advice.summaryZh || advice.summaryEn) {
+      setBilingual(summaryEl, [advice.summaryZh || advice.summaryEn, advice.summaryZh ? (advice.summaryEn || '') : '']);
+      summaryEl.hidden = false;
+    } else {
+      summaryEl.replaceChildren();
+      summaryEl.hidden = true;
+    }
+    listEl.replaceChildren();
+    (advice.tips || []).forEach((tip) => {
+      if (!tip || (!tip.textZh && !tip.textEn)) return;
+      const li = document.createElement('li');
+      const head = document.createElement('strong');
+      head.className = 'chef-advice-cat';
+      head.append(...bilingualNodes(tip.categoryZh || '貼士', tip.categoryEn || 'Tip', true));
+      const body = document.createElement('span');
+      body.className = 'chef-advice-text';
+      body.append(...bilingualNodes(tip.textZh || tip.textEn, tip.textZh ? (tip.textEn || '') : ''));
+      li.append(head, body);
+      listEl.append(li);
+    });
+    cardEl.hidden = false;
+  }
+
   function renderRecipe(recipe) {
     currentRecipe = recipe;
     currentStep = 0;
@@ -561,6 +601,7 @@
     renderBudget(recipe);
     renderSafety(recipe);
     renderPersonal(recipe);
+    renderChefAdviceBox(elements.aiAnalysisCard, elements.aiAnalysisSummary, elements.aiAdviceList, recipe.chefAdvice);
     syncModes();
   }
 
@@ -574,38 +615,25 @@
       elements.aiStatusBadge.textContent = '離線';
       elements.aiStatusBadge.style.background = '#83928a';
     } else if (ai.isConfigured(aiConfig)) {
-      if (aiConfig.provider === 'claude') {
-        const isSonnet55 = aiConfig.model.includes('sonnet-5.5-max');
-        elements.aiStatusBadge.textContent = isSonnet55 ? 'Sonnet 5.5 Max' : 'Claude';
-        elements.aiStatusBadge.style.background = 'var(--amber)';
-      } else {
-        elements.aiStatusBadge.textContent = 'ChatGPT';
-        elements.aiStatusBadge.style.background = 'var(--green-700)';
-      }
+      elements.aiStatusBadge.textContent = aiConfig.provider === 'cloudflare' ? 'Cloud AI' : ai.providerDisplayName(aiConfig.provider);
+      elements.aiStatusBadge.style.background = aiConfig.provider === 'cloudflare' ? 'var(--green-700)' : 'var(--amber)';
     } else {
-      elements.aiStatusBadge.textContent = aiConfig.provider === 'claude' ? 'Claude' : 'ChatGPT';
+      elements.aiStatusBadge.textContent = ai.providerDisplayName(aiConfig.provider);
       elements.aiStatusBadge.style.background = 'var(--muted)';
     }
   }
 
   function updateModelOptionsForProvider(provider) {
     elements.aiModel.replaceChildren();
-    if (provider === 'claude') {
-      elements.aiModel.append(
-        new Option('Claude Sonnet 5.5 Max (claude-sonnet-5.5-max)', 'claude-sonnet-5.5-max'),
-        new Option('Claude 3.5 Sonnet (claude-3-5-sonnet-latest)', 'claude-3-5-sonnet-latest'),
-        new Option('Claude 3.7 Sonnet (claude-3-7-sonnet-latest)', 'claude-3-7-sonnet-latest'),
-        new Option('自訂模型 · Custom model', 'custom')
-      );
-    } else if (provider === 'openai') {
-      elements.aiModel.append(
-        new Option('ChatGPT (gpt-4o-mini)', 'gpt-4o-mini'),
-        new Option('ChatGPT (gpt-4o)', 'gpt-4o'),
-        new Option('ChatGPT (o3-mini)', 'o3-mini'),
-        new Option('自訂模型 · Custom model', 'custom')
-      );
+    const presets = ai.PRESET_MODELS[provider];
+    if (Array.isArray(presets) && presets.length) {
+      presets.forEach((m) => elements.aiModel.append(new Option(m.label, m.id)));
+      elements.aiModel.append(new Option('自訂模型 · Custom model', 'custom'));
     } else {
-      elements.aiModel.append(new Option('離線規則模式 · Offline rules', 'disabled'));
+      elements.aiModel.append(new Option('離線智能規則 · Offline smart rules', 'disabled'));
+    }
+    if (elements.aiKeyWrap) {
+      elements.aiKeyWrap.hidden = (provider === 'cloudflare' || provider === 'disabled');
     }
   }
 
@@ -634,7 +662,10 @@
     syncAiDialogControls();
     if (typeof elements.aiDialog.showModal === 'function') elements.aiDialog.showModal();
     else elements.aiDialog.setAttribute('open', '');
-    window.setTimeout(() => elements.aiKey.focus(), 0);
+    window.setTimeout(() => {
+      if (elements.aiKeyWrap && !elements.aiKeyWrap.hidden) elements.aiKey.focus();
+      else elements.aiProvider.focus();
+    }, 0);
   }
 
   function closeAiDialog() {
@@ -642,11 +673,16 @@
     else elements.aiDialog.removeAttribute('open');
   }
 
+  function defaultModelFor(provider) {
+    const list = ai.PRESET_MODELS[provider];
+    return (Array.isArray(list) && list[0] && list[0].id) || ai.DEFAULT_CONFIG.model;
+  }
+
   function saveAiSettings() {
     const provider = elements.aiProvider.value;
     let model = elements.aiModel.value;
     if (model === 'custom') {
-      model = elements.aiCustomModel.value.trim() || (provider === 'claude' ? 'claude-sonnet-5.5-max' : 'gpt-4o-mini');
+      model = elements.aiCustomModel.value.trim() || defaultModelFor(provider);
     }
     const apiKey = elements.aiKey.value.trim();
     let endpoint = elements.aiEndpoint.value.trim();
@@ -670,7 +706,7 @@
     const provider = elements.aiProvider.value;
     let model = elements.aiModel.value;
     if (model === 'custom') {
-      model = elements.aiCustomModel.value.trim() || (provider === 'claude' ? 'claude-sonnet-5.5-max' : 'gpt-4o-mini');
+      model = elements.aiCustomModel.value.trim() || defaultModelFor(provider);
     }
     const apiKey = elements.aiKey.value.trim();
     let endpoint = elements.aiEndpoint.value.trim();
@@ -696,20 +732,46 @@
 
   const MAX_LIBRARY_OPTIONS = 4;
 
-  // Library recipes keep their own supplied steps; the generic recipe is built from every typed item.
+  function mergeChefAdvice(primaryAdvice, secondaryAdvice, aiReasonPair) {
+    if (!primaryAdvice && !secondaryAdvice) return null;
+    const base = primaryAdvice || secondaryAdvice;
+    const extraTips = (primaryAdvice && secondaryAdvice && primaryAdvice !== secondaryAdvice)
+      ? (secondaryAdvice.tips || []).slice(0, 2)
+      : [];
+    const seen = new Set();
+    const combinedTips = [...(base.tips || []), ...extraTips].filter((t) => {
+      const k = t && t.categoryZh;
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    return {
+      source: base.source,
+      summaryZh: (aiReasonPair && aiReasonPair[0] ? `${aiReasonPair[0]} ` : '') + (base.summaryZh || ''),
+      summaryEn: (aiReasonPair && aiReasonPair[1] ? `${aiReasonPair[1]} ` : '') + (base.summaryEn || ''),
+      tips: combinedTips
+    };
+  }
+
+  // Library recipes keep their own supplied steps; AI custom recipes use AI chef steps; generic builds staged steps.
   function recipeForOption(config, option) {
+    if (option.kind === 'ai_custom' && option.customRecipeData) {
+      return ai.toCustomAppRecipe(option.customRecipeData, config, option.chefAdvice, data, engine);
+    }
     if (option.kind === 'library') {
       const rec = library.toAppRecipe(option.candidate.record, config.servings, { config, match: option.candidate });
-      if (option.aiMeta && option.aiMeta.reasonZh) {
-        rec.aiReason = [option.aiMeta.reasonZh, option.aiMeta.reasonEn];
+      const aiReason = (option.aiMeta && option.aiMeta.reasonZh) ? [option.aiMeta.reasonZh, option.aiMeta.reasonEn || ''] : null;
+      if (aiReason) rec.aiReason = aiReason;
+      if (option.chefAdvice || aiReason) {
+        rec.chefAdvice = mergeChefAdvice(option.chefAdvice, rec.chefAdvice, aiReason);
       }
       return rec;
     }
     if (option.kind === 'saved' && option.savedRecipe) {
       const rec = { ...option.savedRecipe };
-      if (option.aiMeta && option.aiMeta.reasonZh) {
-        rec.aiReason = [option.aiMeta.reasonZh, option.aiMeta.reasonEn];
-      }
+      const aiReason = (option.aiMeta && option.aiMeta.reasonZh) ? [option.aiMeta.reasonZh, option.aiMeta.reasonEn || ''] : null;
+      if (aiReason) rec.aiReason = aiReason;
+      if (option.chefAdvice) rec.chefAdvice = mergeChefAdvice(option.chefAdvice, rec.chefAdvice, aiReason);
       return rec;
     }
     const hasMain = library.splitInput(config.ingredients).length > 0;
@@ -719,15 +781,15 @@
         || libraryData.recipes.find((r) => r._codex_import && r._codex_import.production_visible)
         || libraryData.recipes[0];
       const rec = library.toAppRecipe(fallbackRecord, config.servings, { config, match: option.candidate });
-      if (option.aiMeta && option.aiMeta.reasonZh) {
-        rec.aiReason = [option.aiMeta.reasonZh, option.aiMeta.reasonEn];
-      }
+      if (option.chefAdvice) rec.chefAdvice = mergeChefAdvice(option.chefAdvice, rec.chefAdvice, null);
       return rec;
     }
     const recipe = engine.generateRecipe(config);
-    recipe.genericNotice = ui.genericChosenNotice;
-    if (option.aiMeta && option.aiMeta.reasonZh) {
-      recipe.aiReason = [option.aiMeta.reasonZh, option.aiMeta.reasonEn];
+    recipe.genericNotice = ui.smartCustomNote;
+    const aiReason = (option.aiMeta && option.aiMeta.reasonZh) ? [option.aiMeta.reasonZh, option.aiMeta.reasonEn || ''] : null;
+    if (aiReason) recipe.aiReason = aiReason;
+    if (option.chefAdvice || aiReason) {
+      recipe.chefAdvice = mergeChefAdvice(option.chefAdvice, recipe.chefAdvice, aiReason);
     }
     return recipe;
   }
@@ -759,7 +821,10 @@
       title.className = 'match-option-title';
       const meta = document.createElement('span');
       meta.className = 'match-option-meta';
-      if (option.kind === 'library') {
+      if (option.kind === 'ai_custom' && option.customRecipeData) {
+        title.append(...bilingualNodes(option.customRecipeData.titleZh || 'AI 大廚度身食譜', option.customRecipeData.titleEn || 'AI Chef Custom Recipe'));
+        meta.append(...bilingualNodes('按你手頭食材度身編寫步驟與份量', 'Custom steps & amounts tailored to your pantry'));
+      } else if (option.kind === 'library') {
         const record = option.candidate.record;
         title.append(...bilingualNodes(record.title_zh_hant, record.title_en));
         if (mainCount > 0) {
@@ -774,8 +839,8 @@
         title.append(...bilingualNodes(record.title, record.titleEn || ''));
         meta.append(...bilingualNodes('已儲存食譜', 'Saved recipe'));
       } else {
-        title.append(...bilingualNodes(ui.optionGenericTitle[0], ui.optionGenericTitle[1]));
-        meta.append(...bilingualNodes(ui.optionGenericNote[0], ui.optionGenericNote[1]));
+        title.append(...bilingualNodes(ui.smartCustomTitle[0], ui.smartCustomTitle[1]));
+        meta.append(...bilingualNodes(ui.smartCustomNote[0], ui.smartCustomNote[1]));
       }
       button.append(title, meta);
       if (option.aiMeta && option.aiMeta.badgeZh) {
@@ -828,6 +893,7 @@
     if (elements.dishPickerSubtitle) {
       setBilingual(elements.dishPickerSubtitle, mainCount > 0 ? ui.dishPickerSubtitle : ui.dishPickerSubtitleEmpty);
     }
+    renderChefAdviceBox(elements.pickerAdviceCard, elements.pickerAdviceSummary, elements.pickerAdviceList, currentOptions.chefAdvice);
     currentOptions.items.forEach((option, index) => {
       const card = document.createElement('article');
       card.className = 'dish-card' + (index === 0 ? ' is-top-pick' : '');
@@ -854,7 +920,16 @@
       let titleZh = '';
       let titleEn = '';
 
-      if (option.kind === 'library' && option.candidate && option.candidate.record) {
+      if (option.kind === 'ai_custom' && option.customRecipeData) {
+        const custom = option.customRecipeData;
+        titleZh = custom.titleZh || ui.smartCustomTitle[0];
+        titleEn = custom.titleEn || ui.smartCustomTitle[1];
+        families = [{ id: 'homestyle', labelZh: (option.aiMeta && option.aiMeta.dishFamilyZh) || 'AI 度身食譜', labelEn: (option.aiMeta && option.aiMeta.dishFamilyEn) || 'AI Custom Dish', icon: '✦' }];
+        minutes = Number(custom.estimatedMinutes) || 25;
+        const toolObj = data.tools.find((t) => t.id === custom.tool) || data.tools[0];
+        if (toolObj) toolLabel = [toolObj.short, toolObj.shortEn];
+        usesPair = ['手頭食材度身設計', 'Crafted for your exact pantry'];
+      } else if (option.kind === 'library' && option.candidate && option.candidate.record) {
         const record = option.candidate.record;
         titleZh = record.title_zh_hant;
         titleEn = record.title_en;
@@ -878,13 +953,17 @@
         toolLabel = [option.savedRecipe.tool.short, option.savedRecipe.tool.shortEn];
         usesPair = ['已儲存配方', 'Saved recipe'];
       } else {
-        titleZh = ui.optionGenericTitle[0];
-        titleEn = ui.optionGenericTitle[1];
-        families = [{ id: 'homestyle', labelZh: '家常小炒', labelEn: 'Home-style', icon: '🍳' }];
-        const firstTool = Array.from(selectedTools)[0];
-        const toolObj = firstTool ? data.tools.find((t) => t.id === firstTool) : data.tools[0];
+        let preview = null;
+        if (mainCount > 0) {
+          try { preview = engine.generateRecipe(currentOptions.config); } catch (_) { preview = null; }
+        }
+        titleZh = (preview && preview.title) || ui.smartCustomTitle[0];
+        titleEn = (preview && preview.titleEn) || ui.smartCustomTitle[1];
+        families = [{ id: 'homestyle', labelZh: '手頭食材度身配搭', labelEn: 'Tailored Pantry Dish', icon: '🍳' }];
+        minutes = (preview && preview.estimatedMinutes) || 25;
+        const toolObj = (preview && preview.tool) || data.tools[0];
         if (toolObj) toolLabel = [toolObj.short, toolObj.shortEn];
-        usesPair = ['全食材定制', 'Custom full ingredients'];
+        usesPair = ['用晒手頭食材', 'Uses all your ingredients'];
       }
 
       // Add dish family badges
@@ -979,8 +1058,8 @@
           reasonEn = `Classic ${famNameEn} dish, easy to source ingredients and bursting with authentic flavor.`;
         }
       } else {
-        reasonZh = ui.optionGenericNote[0];
-        reasonEn = ui.optionGenericNote[1];
+        reasonZh = ui.smartCustomNote[0];
+        reasonEn = ui.smartCustomNote[1];
       }
 
       if (reasonZh) {
@@ -1031,6 +1110,7 @@
   async function generate(options) {
     const shouldScroll = Boolean(options && options.scroll);
     const promptChoice = Boolean(options && options.promptChoice);
+    const useAi = Boolean(options && options.useAi);
     try {
       const config = getFormConfig();
       const hasMainInputs = library.splitInput(config.ingredients).length > 0;
@@ -1039,15 +1119,15 @@
         ranked = library.recommendRecipes(libraryData.recipes, { ...config, dietaryNeeds: '' });
       }
 
-      // Check if AI is configured and enabled
-      if (ai.isConfigured(aiConfig)) {
+      // Run AI Chef analysis + custom recipe synthesis when requested and configured
+      if (useAi && ai.isConfigured(aiConfig)) {
         showToast(ui.aiAnalyzing);
         const submitBtn = elements.form.querySelector('button[type="submit"]');
         let origBtnHtml = '';
         if (submitBtn) {
           origBtnHtml = submitBtn.innerHTML;
           submitBtn.disabled = true;
-          submitBtn.innerHTML = '<span>✦ 正在分析食材… · Analyzing...</span>';
+          submitBtn.innerHTML = '<span>✦ AI 大廚正在分析手頭食材與編寫食譜… · AI Chef analyzing...</span>';
         }
 
         try {
@@ -1065,17 +1145,12 @@
           }
 
           if (aiResult && aiResult.success && aiResult.items && aiResult.items.length) {
-            currentOptions = { config, items: aiResult.items, active: aiResult.active || 0 };
-
-            if (aiResult.analysis && (aiResult.analysis.analysisZh || aiResult.analysis.analysisEn)) {
-              setBilingual(elements.aiAnalysisSummary, [
-                aiResult.analysis.analysisZh,
-                aiResult.analysis.analysisEn
-              ]);
-              elements.aiAnalysisCard.hidden = false;
-            } else {
-              elements.aiAnalysisCard.hidden = true;
-            }
+            currentOptions = {
+              config,
+              items: aiResult.items,
+              active: aiResult.active || 0,
+              chefAdvice: aiResult.chefAdvice || null
+            };
 
             elements.formError.hidden = true;
             saveDraft();
@@ -1096,8 +1171,7 @@
             elements.recipeDetailWrap.hidden = false;
             renderRecipe(chosen);
             renderOptions();
-            const providerName = aiConfig.provider === 'claude' ? 'Claude' : 'ChatGPT';
-            showToast(ui.aiMatchedNotice(providerName, aiConfig.model));
+            showToast(ui.aiMatchedNotice(ai.providerDisplayName(aiConfig.provider), aiConfig.model));
             if (shouldScroll && window.matchMedia('(max-width: 1120px)').matches) {
               elements.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
@@ -1108,20 +1182,22 @@
             submitBtn.disabled = false;
             submitBtn.innerHTML = origBtnHtml;
           }
-          console.warn('AI matching failed, falling back to offline rules:', aiErr);
+          console.warn('AI matching failed, falling back to offline smart rules:', aiErr);
           showToast(ui.aiFallbackUsed);
         }
       }
 
-      elements.aiAnalysisCard.hidden = true;
       let recipe;
       if (ranked.length) {
         const maxOptions = hasMainInputs ? MAX_LIBRARY_OPTIONS : 6;
         const items = ranked.slice(0, maxOptions).map((candidate) => ({ kind: 'library', candidate }));
         if (hasMainInputs) {
-          items.push({ kind: 'generic' });
+          // If the top library dish does not use all of the user's main ingredients, offer the full-pantry tailored recipe right at the top or second
+          if ((ranked[0].inputUse || 0) < 0.75) items.unshift({ kind: 'generic' });
+          else items.push({ kind: 'generic' });
         }
-        currentOptions = { config, items, active: 0 };
+        recipe = recipeForOption(config, items[0]);
+        currentOptions = { config, items, active: 0, chefAdvice: recipe.chefAdvice || null };
 
         if (promptChoice) {
           elements.formError.hidden = true;
@@ -1135,12 +1211,22 @@
           }
           return null;
         }
-
-        recipe = recipeForOption(config, items[0]);
       } else {
-        currentOptions = null;
         recipe = engine.generateRecipe(config);
         recipe.genericNotice = fallbackNotice(config);
+        currentOptions = { config, items: [{ kind: 'generic' }], active: 0, chefAdvice: recipe.chefAdvice || null };
+        if (promptChoice) {
+          elements.formError.hidden = true;
+          saveDraft();
+          renderDishPicker();
+          elements.dishPicker.hidden = false;
+          elements.recipeDetailWrap.hidden = true;
+          showToast(ui.dishPickerCount(1));
+          if (shouldScroll) {
+            elements.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+          return null;
+        }
       }
       elements.dishPicker.hidden = true;
       elements.recipeDetailWrap.hidden = false;
@@ -1419,8 +1505,26 @@
 
   elements.form.addEventListener('submit', (event) => {
     event.preventDefault();
-    generate({ scroll: true, promptChoice: true });
+    generate({ scroll: true, promptChoice: true, useAi: true });
   });
+
+  if (elements.pantryPresets) {
+    elements.pantryPresets.addEventListener('click', (event) => {
+      const chip = event.target.closest('[data-ingredients]');
+      if (!chip) return;
+      elements.ingredients.value = chip.dataset.ingredients || '';
+      elements.seasonings.value = chip.dataset.seasonings || '';
+      if (chip.dataset.cuisine && data.cuisines.some((c) => c.id === chip.dataset.cuisine)) {
+        elements.cuisine.value = chip.dataset.cuisine;
+      }
+      if (chip.dataset.flavor && data.flavors.some((f) => f.id === chip.dataset.flavor)) {
+        selectedFlavor = chip.dataset.flavor;
+      }
+      elements.strictPantry.checked = false;
+      syncChoiceButtons();
+      generate({ scroll: true, promptChoice: true, useAi: true });
+    });
+  }
 
   elements.reopenDishPicker.addEventListener('click', () => {
     renderDishPicker();
@@ -1608,11 +1712,10 @@
     if (event.target === elements.aiDialog) closeAiDialog();
   });
   elements.aiProvider.addEventListener('change', () => {
-    updateModelOptionsForProvider(elements.aiProvider.value);
+    const prov = elements.aiProvider.value;
+    updateModelOptionsForProvider(prov);
     elements.aiCustomModelWrap.hidden = elements.aiModel.value !== 'custom';
-    if (!elements.aiEndpoint.value) {
-      elements.aiEndpoint.value = ai.DEFAULT_ENDPOINTS[elements.aiProvider.value] || '';
-    }
+    elements.aiEndpoint.value = ai.DEFAULT_ENDPOINTS[prov] || '';
   });
   elements.aiModel.addEventListener('change', () => {
     elements.aiCustomModelWrap.hidden = elements.aiModel.value !== 'custom';
@@ -1634,17 +1737,17 @@
     try {
       const res = await fetch('/api/health');
       if (res.ok) {
-        const data = await res.json();
-        if (data.hasServerKey && !aiConfig.apiKey) {
+        const health = await res.json();
+        if (health.hasServerKey && !aiConfig.apiKey && aiConfig.provider !== 'disabled') {
           aiConfig.hasServerKey = true;
-          aiConfig.provider = data.defaultProvider || 'claude';
-          aiConfig.model = data.defaultModel || 'claude-sonnet-5.5-max';
+          aiConfig.provider = health.defaultProvider || 'cloudflare';
+          aiConfig.model = health.defaultModel || '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
           aiConfig.endpoint = '/api/ai';
           updateAiBadge();
         }
       }
     } catch (_) {
-      // Running as file:// or without backend proxy
+      // Running as file:// or static Render host; built-in Cloudflare Worker URL works directly
     }
   }
 

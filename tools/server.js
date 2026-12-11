@@ -7,8 +7,8 @@ const path = require('node:path');
 const rootDir = path.resolve(__dirname, '..');
 const distDir = path.join(rootDir, 'dist');
 const envFile = path.join(rootDir, '.env');
+const CLOUDFLARE_WORKER_URL = 'https://tonight-recipe-ai.vincent-stanley-lee.workers.dev';
 
-// Simple .env parser without external dependencies
 function readEnv() {
   const env = {};
   if (fs.existsSync(envFile)) {
@@ -34,6 +34,8 @@ function readEnv() {
 const env = readEnv();
 const anthropicKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY || env.ANTHROPIC_API_KEY || env.CLAUDE_API_KEY || env.RECIPE_AI_API_KEY || '';
 const openaiKey = process.env.OPENAI_API_KEY || env.OPENAI_API_KEY || '';
+const geminiKey = process.env.GEMINI_API_KEY || env.GEMINI_API_KEY || '';
+const grokKey = process.env.XAI_API_KEY || process.env.GROK_API_KEY || env.XAI_API_KEY || env.GROK_API_KEY || '';
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -47,7 +49,6 @@ const mimeTypes = {
 };
 
 const server = http.createServer(async (req, res) => {
-  // CORS headers
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key');
@@ -61,30 +62,73 @@ const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = parsedUrl.pathname;
 
-  // Health / Config API
   if (pathname === '/api/health') {
+    const defaultProvider = anthropicKey
+      ? 'claude'
+      : openaiKey
+        ? 'openai'
+        : geminiKey
+          ? 'gemini'
+          : grokKey
+            ? 'grok'
+            : 'cloudflare';
+    const defaultModel = defaultProvider === 'claude'
+      ? 'claude-sonnet-4-5'
+      : defaultProvider === 'openai'
+        ? 'gpt-4.1-mini'
+        : defaultProvider === 'gemini'
+          ? 'gemini-2.5-flash'
+          : defaultProvider === 'grok'
+            ? 'grok-3-mini'
+            : '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       status: 'ok',
-      hasServerKey: Boolean(anthropicKey || openaiKey),
+      hasServerKey: Boolean(anthropicKey || openaiKey || geminiKey || grokKey),
+      hasCloudflareChef: true,
       hasAnthropicKey: Boolean(anthropicKey),
       hasOpenaiKey: Boolean(openaiKey),
-      defaultProvider: anthropicKey ? 'claude' : openaiKey ? 'openai' : 'claude',
-      defaultModel: 'claude-sonnet-5.5-max'
+      hasGeminiKey: Boolean(geminiKey),
+      hasGrokKey: Boolean(grokKey),
+      defaultProvider,
+      defaultModel
     }));
     return;
   }
 
-  // AI Proxy Endpoint
   if (pathname === '/api/ai' && req.method === 'POST') {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', async () => {
       try {
         const payload = JSON.parse(body || '{}');
-        const provider = payload.provider || 'claude';
-        const model = payload.model || (provider === 'claude' ? 'claude-sonnet-5.5-max' : 'gpt-4o-mini');
-        const key = payload.apiKey || (provider === 'claude' ? anthropicKey : openaiKey);
+        const provider = payload.provider || 'cloudflare';
+
+        if (provider === 'cloudflare') {
+          const cfRes = await fetch(`${CLOUDFLARE_WORKER_URL}/api/ai`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              provider: 'cloudflare',
+              model: payload.model || '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+              temperature: payload.temperature ?? 0.1,
+              max_tokens: payload.max_tokens || 3400,
+              system: payload.system || '',
+              messages: payload.messages || []
+            })
+          });
+          const data = await cfRes.json();
+          res.writeHead(cfRes.status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(data));
+          return;
+        }
+
+        const key = payload.apiKey
+          || (provider === 'claude' ? anthropicKey
+            : provider === 'openai' ? openaiKey
+              : provider === 'gemini' ? geminiKey
+                : provider === 'grok' ? grokKey : '');
 
         if (!key) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -93,29 +137,39 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (provider === 'claude') {
-          const anthropicUrl = 'https://api.anthropic.com/v1/messages';
-          const apiRes = await fetch(anthropicUrl, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              'x-api-key': key,
-              'anthropic-version': '2023-06-01'
-            },
-            body: JSON.stringify({
-              model,
-              max_tokens: payload.max_tokens || 4096,
-              temperature: payload.temperature ?? 0,
-              system: payload.system || '',
-              messages: payload.messages || []
-            })
-          });
-
+          const requestedModel = payload.model || 'claude-sonnet-4-5';
+          const candidateModels = [requestedModel, 'claude-sonnet-4-5', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest']
+            .filter((m, idx, arr) => arr.indexOf(m) === idx);
+          let apiRes = null;
+          for (const targetModel of candidateModels) {
+            apiRes = await fetch('https://api.anthropic.com/v1/messages', {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'x-api-key': key,
+                'anthropic-version': '2023-06-01'
+              },
+              body: JSON.stringify({
+                model: targetModel,
+                max_tokens: payload.max_tokens || 4096,
+                temperature: payload.temperature ?? 0,
+                system: payload.system || '',
+                messages: payload.messages || []
+              })
+            });
+            if (apiRes.ok || apiRes.status !== 404) break;
+          }
           const data = await apiRes.json();
           res.writeHead(apiRes.status, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(data));
-        } else if (provider === 'openai') {
-          const openaiUrl = 'https://api.openai.com/v1/chat/completions';
-          const apiRes = await fetch(openaiUrl, {
+        } else if (provider === 'openai' || provider === 'grok') {
+          const baseUrl = provider === 'grok' ? 'https://api.x.ai/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions';
+          const model = payload.model || (provider === 'grok' ? 'grok-3-mini' : 'gpt-4.1-mini');
+          const messages = [];
+          if (payload.system) messages.push({ role: 'system', content: payload.system });
+          if (Array.isArray(payload.messages)) messages.push(...payload.messages);
+
+          const apiRes = await fetch(baseUrl, {
             method: 'POST',
             headers: {
               'content-type': 'application/json',
@@ -125,13 +179,28 @@ const server = http.createServer(async (req, res) => {
               model,
               temperature: payload.temperature ?? 0,
               response_format: { type: 'json_object' },
-              messages: payload.messages || []
+              messages
             })
           });
-
           const data = await apiRes.json();
           res.writeHead(apiRes.status, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(data));
+        } else if (provider === 'gemini') {
+          const cleanModel = (payload.model || 'gemini-2.5-flash').replace(/^models\//, '');
+          const userContent = (payload.messages || []).map((m) => m.content).join('\n');
+          const apiRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(key)}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: payload.system ? { parts: [{ text: payload.system }] } : undefined,
+              contents: [{ role: 'user', parts: [{ text: userContent }] }],
+              generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+            })
+          });
+          const data = await apiRes.json();
+          const text = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text) || '';
+          res.writeHead(apiRes.status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ...data, text }));
         } else {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: { message: `Unknown provider: ${provider}` } }));
@@ -144,11 +213,9 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Static file serving from dist/
   let relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   let filePath = path.join(distDir, relPath);
 
-  // Prevent directory traversal
   if (!filePath.startsWith(distDir)) {
     res.writeHead(403);
     res.end('Forbidden');
@@ -173,6 +240,6 @@ const server = http.createServer(async (req, res) => {
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 server.listen(PORT, () => {
   console.log(`Recipe Generator server running at http://localhost:${PORT}`);
-  console.log(`Claude API (Sonnet 5.5 Max): ${anthropicKey ? 'configured via env' : 'client key supported'}`);
-  console.log(`ChatGPT API: ${openaiKey ? 'configured via env' : 'client key supported'}`);
+  console.log(`Built-in Cloud AI Chef (Cloudflare Workers AI): ready (${CLOUDFLARE_WORKER_URL})`);
+  console.log(`Optional .env keys — Claude: ${Boolean(anthropicKey)}, OpenAI: ${Boolean(openaiKey)}, Gemini: ${Boolean(geminiKey)}, Grok: ${Boolean(grokKey)}`);
 });

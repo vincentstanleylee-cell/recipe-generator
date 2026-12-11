@@ -12,16 +12,10 @@ const ai = require('../dist/recipe-ai.js');
 const root = path.resolve(__dirname, '..');
 let passed = 0;
 let failed = 0;
+const testQueue = [];
 
 function test(name, run) {
-  try {
-    run();
-    passed += 1;
-    process.stdout.write(`PASS  ${name}\n`);
-  } catch (error) {
-    failed += 1;
-    process.stderr.write(`FAIL  ${name}\n${error.stack || error}\n`);
-  }
+  testQueue.push({ name, run });
 }
 
 function recipe(overrides = {}) {
@@ -662,30 +656,38 @@ test('the example in the page really is a complete match', () => {
   assert.deepEqual(best.unusedInputs, []);
 });
 
-// AI Integration (Claude + ChatGPT) ---------------------------------------------------------------
+// AI Integration (Cloud AI Chef + Claude + ChatGPT + Gemini + Grok) -----------------------------
 
-test('RecipeAI loads with defaults configured for Claude Sonnet 5.5 Max', () => {
-  assert.equal(ai.DEFAULT_CONFIG.provider, 'claude');
-  assert.equal(ai.DEFAULT_CONFIG.model, 'claude-sonnet-5.5-max');
-  assert.equal(ai.DEFAULT_CONFIG.endpoint, 'https://api.anthropic.com');
-  assert.ok(ai.PRESET_MODELS.claude.some((m) => m.id === 'claude-sonnet-5.5-max'));
-  assert.ok(ai.PRESET_MODELS.claude.some((m) => m.id === 'claude-3-5-sonnet-latest'));
+test('RecipeAI loads with working out-of-the-box Cloud AI Chef defaults and multi-provider presets', () => {
+  assert.equal(ai.DEFAULT_CONFIG.provider, 'cloudflare');
+  assert.equal(ai.DEFAULT_CONFIG.model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+  assert.match(ai.DEFAULT_CONFIG.endpoint, /^https:\/\/tonight-recipe-ai\./);
+  assert.equal(ai.isConfigured(ai.DEFAULT_CONFIG), true);
+  assert.ok(ai.PRESET_MODELS.cloudflare.some((m) => m.id === '@cf/meta/llama-3.3-70b-instruct-fp8-fast'));
+  assert.ok(ai.PRESET_MODELS.claude.some((m) => m.id === 'claude-sonnet-4-5'));
   assert.ok(ai.PRESET_MODELS.openai.some((m) => m.id === 'gpt-4o-mini'));
+  assert.ok(ai.PRESET_MODELS.gemini.some((m) => m.id === 'gemini-2.5-flash'));
+  assert.ok(ai.PRESET_MODELS.grok.some((m) => m.id === 'grok-3-mini'));
 });
 
-test('RecipeAI config persistence and validation works with storage', () => {
+test('RecipeAI config persistence, legacy migration, and validation works with storage', () => {
   const mockStorage = {
     _data: {},
     getItem(k) { return this._data[k] || null; },
     setItem(k, v) { this._data[k] = String(v); }
   };
   const initial = ai.loadConfig(mockStorage);
-  assert.equal(initial.provider, 'claude');
-  assert.equal(initial.model, 'claude-sonnet-5.5-max');
-  assert.equal(ai.isConfigured(initial), false);
+  assert.equal(initial.provider, 'cloudflare');
+  assert.equal(ai.isConfigured(initial), true);
 
-  ai.saveConfig({ provider: 'claude', model: 'claude-sonnet-5.5-max', apiKey: 'sk-ant-test123', enabled: true }, mockStorage);
+  // Legacy unconfigured claude default automatically migrates to working cloudflare default
+  ai.saveConfig({ provider: 'claude', model: 'claude-sonnet-5.5-max', apiKey: '', endpoint: 'https://api.anthropic.com', enabled: true }, mockStorage);
+  assert.equal(ai.loadConfig(mockStorage).provider, 'cloudflare');
+
+  // Configured Claude key is preserved
+  ai.saveConfig({ provider: 'claude', model: 'claude-sonnet-4-5', apiKey: 'sk-ant-test123', enabled: true }, mockStorage);
   const loaded = ai.loadConfig(mockStorage);
+  assert.equal(loaded.provider, 'claude');
   assert.equal(loaded.apiKey, 'sk-ant-test123');
   assert.equal(ai.isConfigured(loaded), true);
 });
@@ -939,6 +941,136 @@ test('shows proper recipes even when there is no user input or choices', () => {
   assert.ok(app.includes('library.recommendRecipes'), 'app.js references recommendRecipes fallback');
 });
 
-process.stdout.write(`\nRESULT: ${passed} passed, ${failed} failed\n`);
-if (failed) process.exitCode = 1;
+test('hero-protein guardrails block false meat/seafood matches on everyday pantries', () => {
+  // Tomato + Egg must never suggest Scrambled Eggs with Shrimp or Beef
+  const tomatoEgg = ranked({ ingredients: '番茄、雞蛋', seasonings: '鹽、糖、油' });
+  assert.equal(tomatoEgg.length, 0, 'Tomato + Egg does not match missing-shrimp or missing-beef dishes');
+
+  // Salmon + Broccoli + Rice must not ignore salmon to suggest Braised Broccoli with Dried Scallops
+  const salmonPantry = ranked({ ingredients: 'salmon, broccoli, rice', seasonings: 'salt, olive oil', cuisine: 'world-fusion' });
+  assert.equal(salmonPantry.length, 0, 'Salmon pantry does not drop primary protein salmon');
+});
+
+test('natural-language pantry phrases parse cleanly and produce staged cooking steps and smart advice', () => {
+  assert.deepEqual(library.splitInput('我有兩隻雞蛋同埋鮮蝦配少少蔥，唔要辣'), ['雞蛋', '鮮蝦', '蔥']);
+  const naturalMatch = ranked({ ingredients: '我有兩隻雞蛋同埋鮮蝦配少少蔥，唔要辣', seasonings: '鹽、油' });
+  assert.equal(naturalMatch[0].record.id, 'RC-0114');
+
+  // Matched library recipe includes structured chef advice with substitutions & extra-ingredient tips
+  const partialCfg = pantryConfig({ ingredients: 'chicken thigh, rice, choy sum', seasonings: 'soy sauce, ginger, scallion' });
+  const [partialBest] = library.rankRecipes(libraryData.recipes, partialCfg);
+  const libRecipe = library.toAppRecipe(partialBest.record, 2, { config: partialCfg, match: partialBest });
+  assert.ok(libRecipe.chefAdvice && libRecipe.chefAdvice.tips.length >= 2, 'Library recipe includes chefAdvice tips');
+  assert.ok(libRecipe.chefAdvice.tips.some((t) => /Substitutions|替代/.test(`${t.categoryEn} ${t.categoryZh}`)));
+  assert.ok(libRecipe.chefAdvice.tips.some((t) => /Extra Ingredients|餘下食材/.test(`${t.categoryEn} ${t.categoryZh}`)));
+
+  // Offline engine stages Tomato + Egg and Wings + Potato appropriately with tailored chefAdvice
+  const tomEggRec = recipe({ ingredients: '番茄、雞蛋', seasonings: '鹽、糖、油' });
+  assert.match(tomEggRec.steps[1].textEn, /70% softly set/);
+  assert.match(tomEggRec.steps[2].textEn, /stir-fry/i);
+  assert.ok(tomEggRec.chefAdvice.tips.some((t) => /Egg & Tomato/i.test(t.categoryEn)));
+
+  const wingsPotatoRec = recipe({ ingredients: 'chicken wings, potato', seasonings: 'soy sauce, garlic' });
+  assert.match(wingsPotatoRec.steps[2].textEn, /fork-tender/i);
+  assert.ok(wingsPotatoRec.chefAdvice.tips.some((t) => /Root Vegetables/i.test(t.categoryEn)));
+});
+
+test('RecipeAI synthesizes complete ai_custom chef recipes and advice tips for everyday pantries', async () => {
+  const form = matchConfig({ ingredients: '番茄、雞蛋、蔥', seasonings: '鹽、糖、油' });
+  const mockFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      provider: 'cloudflare',
+      model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      text: JSON.stringify({
+        understood: { ingredients: ['番茄', '雞蛋', '蔥'], seasonings: ['鹽', '糖', '油'], cuisine: 'cantonese' },
+        analysisZh: '番茄同雞蛋係經典家常拍檔，先滑炒雞蛋再煮出茄汁回鑊合炒最嫩滑。',
+        analysisEn: 'Tomatoes and eggs are a classic home pairing; soft-scramble the eggs first before simmering a glossy tomato jus.',
+        adviceTips: [
+          {
+            categoryZh: '火候與煮食次序',
+            categoryEn: 'Heat & Cooking Order',
+            textZh: '蛋液炒至七成熟先盛起，最後回鑊吸汁唔會過老。',
+            textEn: 'Scramble eggs to 70% doneness and remove first so they stay silky when folded back in.'
+          },
+          {
+            categoryZh: '調味平衡',
+            categoryEn: 'Seasoning Balance',
+            textZh: '半茶匙白糖可以中和番茄酸味並吊出鮮甜。',
+            textEn: 'Half a teaspoon of sugar balances tomato acidity and rounds out the savoriness.'
+          }
+        ],
+        choice: 'ai_custom',
+        allOptions: [
+          {
+            id: 'ai-custom-1',
+            kind: 'ai_custom',
+            titleZh: '家常蔥花番茄炒滑蛋',
+            titleEn: 'Cantonese Tomato and Silky Scrambled Eggs',
+            dishFamilyZh: '家常小炒',
+            dishFamilyEn: 'Home-style',
+            badgeZh: '✦ AI 大廚度身食譜',
+            badgeEn: 'AI Chef Custom Recipe',
+            reasonZh: '完全用晒手頭嘅番茄、雞蛋同蔥，15 分鐘開飯。',
+            reasonEn: 'Uses your tomatoes, eggs, and scallions completely in 15 minutes.',
+            tool: 'wok',
+            estimatedMinutes: 15,
+            ingredients: [
+              { nameZh: '番茄', nameEn: 'Tomatoes', grams: 300, unit: 'g', noteZh: '切滾刀塊', noteEn: 'cut into wedges' },
+              { nameZh: '雞蛋', nameEn: 'Eggs', grams: 150, unit: 'g', noteZh: '打勻', noteEn: 'beaten' },
+              { nameZh: '蔥', nameEn: 'Scallions', grams: 15, unit: 'g', noteZh: '切蔥花', noteEn: 'chopped' }
+            ],
+            seasonings: [
+              { nameZh: '鹽', nameEn: 'Salt', grams: 3, unit: 'g' },
+              { nameZh: '白糖', nameEn: 'Sugar', grams: 5, unit: 'g' },
+              { nameZh: '食用油', nameEn: 'Cooking oil', grams: 15, unit: 'ml' }
+            ],
+            steps: [
+              { titleZh: '備料打蛋', titleEn: 'Prep and beat eggs', textZh: '番茄切塊，雞蛋加少許鹽打勻。', textEn: 'Cut tomatoes into wedges and beat eggs with a pinch of salt.', minutes: 4 },
+              { titleZh: '滑炒嫩蛋', titleEn: 'Soft-scramble eggs', textZh: '熱鑊落油炒蛋至七成熟盛起。', textEn: 'Heat oil in the wok and scramble eggs until 70% set; transfer to a plate.', minutes: 3 },
+              { titleZh: '煮出茄汁回鑊', titleEn: 'Simmer tomato jus and combine', textZh: '炒軟番茄加糖調味，倒回滑蛋同蔥花兜勻即成。', textEn: 'Simmer tomatoes with sugar until saucy, fold eggs and scallions back in, and serve.', minutes: 8 }
+            ]
+          }
+        ]
+      })
+    })
+  });
+
+  const aiResult = await ai.analyzeAndRank({
+    aiConfig: ai.DEFAULT_CONFIG,
+    formConfig: form,
+    rankedCandidates: [],
+    savedRecipes: [],
+    libraryData,
+    fetchFn: mockFetch
+  });
+
+  assert.equal(aiResult.success, true);
+  assert.equal(aiResult.chefAdvice.tips.length, 2);
+  assert.equal(aiResult.items[0].kind, 'ai_custom');
+
+  const appRec = ai.toCustomAppRecipe(aiResult.items[0].customRecipeData, form, aiResult.chefAdvice, data, engine);
+  assert.equal(appRec.title, '家常蔥花番茄炒滑蛋');
+  assert.equal(appRec.titleEn, 'Cantonese Tomato and Silky Scrambled Eggs');
+  assert.equal(appRec.ingredients.length, 3);
+  assert.equal(appRec.steps.length, 3);
+  assert.ok(appRec.safety.temperatures.some((t) => /74°C/.test(t)), 'Attaches Health Canada egg safety check');
+  assert.ok(appRec.chefAdvice && appRec.chefAdvice.tips.length === 2);
+});
+
+(async () => {
+  for (const item of testQueue) {
+    try {
+      await item.run();
+      passed += 1;
+      process.stdout.write(`PASS  ${item.name}\n`);
+    } catch (error) {
+      failed += 1;
+      process.stderr.write(`FAIL  ${item.name}\n${error.stack || error}\n`);
+    }
+  }
+  process.stdout.write(`\nRESULT: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exitCode = 1;
+})();
 

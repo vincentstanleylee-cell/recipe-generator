@@ -17,11 +17,28 @@
     return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
+  function cleanNaturalItem(raw) {
+    return String(raw || '')
+      .replace(/^(?:屋企有|手頭有|雪櫃有|我有|剩低|仲有|少少|一啲|些少|i\s+have|we\s+have|got\s+some|some|a\s+bit\s+of|a\s+little)\s*/i, '')
+      .replace(/^(?:[一二兩三四五六七八九十半]+|\d+)\s*(?:隻|只|個|條|塊|片|粒|瓣|棵|份|包|盒|罐)\s*(?=\S)/i, '')
+      .replace(/^(?:少少|一啲|些少|新鮮|鮮)\s*(?=[雞鴨鵝豬牛羊魚蝦蛋菜蔥薑蒜])/i, '')
+      .trim();
+  }
+
   function splitList(value) {
     return String(value || '')
       .split(/[\n,，、;；]+/)
-      .map((item) => item.trim())
-      .filter(Boolean);
+      .flatMap((chunk) => {
+        const trimmed = chunk.trim();
+        if (!trimmed) return [];
+        if (/^(?:salt\s+and\s+pepper|sweet\s+and\s+sour)$/i.test(trimmed)) return [trimmed];
+        if (/(?:同埋|加埋|仲有|(?:\s+and\s+)|(?:\s+with\s+)|(?:\s+plus\s+)|[同和配])/i.test(trimmed)) {
+          return trimmed.split(/\s*(?:同埋|加埋|仲有|(?:\s+and\s+)|(?:\s+with\s+)|(?:\s+plus\s+)|[同和配])\s*/i);
+        }
+        return [trimmed];
+      })
+      .map(cleanNaturalItem)
+      .filter((item) => item && !/^(?:唔要辣|唔好辣|少辣|走辣|快手|急|純素|素食|無麩質|no\s+spicy?|not\s+spicy|quick|fast|vegan|vegetarian|gluten[- ]free)$/i.test(item));
   }
 
   function parseExplicitAmount(value) {
@@ -162,6 +179,21 @@
 
   // Steps ----------------------------------------------------------------------------------------
 
+  function classifyIngredients(ingredients) {
+    const groups = { eggs: [], delicateProteins: [], heartyProteins: [], hardVeg: [], tomatoes: [], tenderVeg: [], carbs: [] };
+    ingredients.forEach((item) => {
+      const text = normalize(`${item.name || ''} ${item.nameZh || ''} ${item.nameEn || ''}`);
+      if (/\begg|雞蛋|蛋|雞春/.test(text) && !/茄子|eggplant/.test(text)) groups.eggs.push(item);
+      else if (/salmon|fish|cod|tuna|shrimp|prawn|scallop|squid|clam|mussel|oyster|tofu|三文魚|魚|鱈魚|吞拿魚|蝦|帶子|扇貝|魷魚|蜆|青口|蠔|豆腐|豆卜|腐竹/.test(text)) groups.delicateProteins.push(item);
+      else if (item.category === 'protein' || item.category === 'legume' || /午餐肉|餐肉|臘腸|火腿|煙肉|香腸|腸仔|spam|bacon|ham|sausage/.test(text)) groups.heartyProteins.push(item);
+      else if (/potato|sweet potato|carrot|pumpkin|daikon|radish|lotus root|taro|薯仔|馬鈴薯|番薯|甘筍|紅蘿蔔|南瓜|蘿蔔|蓮藕|芋頭/.test(text)) groups.hardVeg.push(item);
+      else if (item.category === 'carb' || /烏冬|河粉|米粉|粉絲|udon|vermicelli|ho fun/.test(text)) groups.carbs.push(item);
+      else if (/tomato|番茄|蕃茄/.test(text)) groups.tomatoes.push(item);
+      else groups.tenderVeg.push(item);
+    });
+    return groups;
+  }
+
   function buildSteps(tool, context) {
     const heroItems = context.ingredients.slice(0, 3);
     const seasoningItems = context.seasonings.slice(0, 4);
@@ -169,7 +201,8 @@
     const heroEn = joinEn(heroItems.map(enSentenceName));
     const seasoning = seasoningItems.map(zhName).join('、');
     const seasoningEn = joinEn(seasoningItems.map(enSentenceName));
-    const hasStarchyCarb = context.ingredients.some((item) => item.category === 'carb');
+    const groups = classifyIngredients(context.ingredients);
+    const hasStarchyCarb = groups.carbs.length > 0 || context.ingredients.some((item) => item.category === 'carb');
     const preCookCarb = hasStarchyCarb
       ? '如使用生米、意粉或麵，請先按包裝煮熟並瀝乾；已熟飯或麵可直接使用。'
       : '';
@@ -182,17 +215,58 @@
     const safetyFinishEn = context.safetyTemperaturesEn.length
       ? `Confirm with a thermometer: ${context.safetyTemperaturesEn.join('; ')}.`
       : 'Taste before making the final adjustments so you do not add too much salt at once.';
-    const genericPrep = `洗淨並切好 ${hero}。將調味料（${seasoning}）預先拌勻；生熟食材使用不同砧板。`;
-    const genericPrepEn = `Wash and cut ${heroEn}. Mix the seasonings (${seasoningEn}) together ahead of time; use separate cutting boards for raw and cooked foods.`;
-    const tidy = (text) => text.replace(/\s+/g, ' ').trim();
+    const genericPrep = tidy(`洗淨並切好 ${hero}。${preCookCarb} 將調味料（${seasoning}）預先拌勻；生熟食材使用不同砧板。`);
+    const genericPrepEn = tidy(`Wash and cut ${heroEn}. ${preCookCarbEn} Mix the seasonings (${seasoningEn}) together ahead of time; use separate cutting boards for raw and cooked foods.`);
+    function tidy(text) { return String(text || '').replace(/\s+/g, ' ').trim(); }
     const step = (icon, title, titleEn, text, textEn, minutes) => ({ icon, title, titleEn, text, textEn, minutes });
+
+    const listZh = (arr, fallback) => (arr.length ? arr.map(zhName).join('、') : fallback);
+    const listEn = (arr, fallback) => (arr.length ? joinEn(arr.map(enSentenceName)) : fallback);
+
+    // Tailor wok steps to the actual culinary groups on hand (still 5 clear steps)
+    let wokStep2 = step('🔥', '爆香底味', 'Heat the wok and aromatics', '中大火燒熱鑊，落少許油爆香薑、蒜或香料至散發香味。', 'Heat the wok over medium-high heat with a little oil, and bloom the ginger, garlic or aromatics until fragrant.', 3);
+    let wokStep3 = step('🥘', '先煮主料', 'Cook the main ingredients first', `加入 ${hero}，分散鋪開煎炒至表面轉色並接近熟透。`, `Add ${heroEn}, spread it out and sear-fry until colored on the outside and nearly cooked through.`, 7);
+    let wokStep4 = step('🥬', '合炒收汁', 'Combine and coat with sauce', '加入快熟配料及已拌勻嘅調味汁，大火快手兜勻至醬汁薄薄掛面。', 'Add quick-cooking items and the mixed sauce, tossing briskly over high heat until lightly glazed.', 5);
+
+    if (groups.eggs.length && groups.tomatoes.length && !groups.heartyProteins.length && !groups.delicateProteins.length) {
+      const eggZh = listZh(groups.eggs, '雞蛋');
+      const eggEn = listEn(groups.eggs, 'eggs');
+      const tomZh = listZh(groups.tomatoes, '番茄');
+      const tomEn = listEn(groups.tomatoes, 'tomatoes');
+      wokStep2 = step('🥚', '滑炒雞蛋盛起', 'Soft-scramble the eggs first', `燒熱鑊落油，倒入打勻嘅 ${eggZh}，推炒至七成熟嫩滑凝固即先盛起備用。`, `Heat oil in the wok, pour in the beaten ${eggEn}, push gently until 70% softly set, and transfer to a plate.`, 3);
+      wokStep3 = step('🍅', '炒出番茄濃汁', 'Simmer tomatoes into a rich jus', `原鑊加少許油爆香香料，落 ${tomZh}${groups.tenderVeg.length ? ` 及 ${listZh(groups.tenderVeg, '')}` : ''} 翻炒並輕壓出濃郁茄汁。`, `Add a touch of oil and aromatics, then stir-fry ${tomEn}${groups.tenderVeg.length ? ` and ${listEn(groups.tenderVeg, '')}` : ''} until juicy and saucy.`, 6);
+      wokStep4 = step('🥘', '回鑊合炒掛汁', 'Fold eggs back into the sauce', `倒回嫩蛋${groups.carbs.length ? ` 及已熟 ${listZh(groups.carbs, '')}` : ''}，淋入調味汁大火快兜 20–30 秒至均勻掛汁。`, `Return the soft eggs${groups.carbs.length ? ` and cooked ${listEn(groups.carbs, '')}` : ''} with the mixed sauce, tossing gently for 20-30 seconds until glossy.`, 3);
+    } else if ((groups.heartyProteins.length || groups.delicateProteins.length) && groups.hardVeg.length) {
+      const protArr = [...groups.heartyProteins, ...groups.delicateProteins];
+      const protZh = listZh(protArr, hero);
+      const protEn = listEn(protArr, heroEn);
+      const hardZh = listZh(groups.hardVeg, '根莖蔬菜');
+      const hardEn = listEn(groups.hardVeg, 'root vegetables');
+      wokStep2 = step('🔥', '煎香主料封汁', 'Sear the protein until golden', `燒熱鑊落油，先將 ${protZh} 鋪平煎至兩面金黃微焦，爆香薑蒜。`, `Heat oil in the wok, sear ${protEn} undisturbed until golden on both sides, then bloom the aromatics.`, 5);
+      wokStep3 = step('🥘', '加蓋燜透耐熟食材', 'Simmer root vegetables tender', `加入切塊嘅 ${hardZh} 兜炒均勻，注入半碗熱水同埋一半調味汁，加蓋中小火燜 8–10 分鐘至軟熟入味。`, `Add ${hardEn}, pour in a splash of hot water and half the sauce, cover and simmer on medium-low for 8-10 minutes until fork-tender.`, 10);
+      wokStep4 = step('🥬', '大火收汁增香', 'High-heat glaze and finish', `開蓋加入餘下調味汁${groups.tenderVeg.length || groups.tomatoes.length ? ` 及 ${listZh([...groups.tenderVeg, ...groups.tomatoes], '')}` : ''}，轉大火收濃醬汁至亮澤掛面。`, `Uncover, add remaining sauce${groups.tenderVeg.length || groups.tomatoes.length ? ` and ${listEn([...groups.tenderVeg, ...groups.tomatoes], '')}` : ''}, and reduce over high heat into a glossy glaze.`, 4);
+    } else if (groups.delicateProteins.length) {
+      const delZh = listZh(groups.delicateProteins, hero);
+      const delEn = listEn(groups.delicateProteins, heroEn);
+      const vegArr = [...groups.hardVeg, ...groups.tomatoes, ...groups.tenderVeg];
+      wokStep2 = step('🔥', '香煎嫩滑主料', 'Gently sear delicate protein', `抹乾 ${delZh} 表面水分，熱鑊落油中火煎至兩面金黃定型，先輕手盛起免碎。`, `Pat ${delEn} dry, pan-sear over medium-high heat until golden on both sides, and transfer gently to a plate so it stays intact.`, 5);
+      wokStep3 = step('🥬', '快炒配菜鎖甜', 'Stir-fry aromatics and vegetables', vegArr.length ? `原鑊爆香香料，加入 ${listZh(vegArr, '')} 快炒（加一湯匙水蒸炒 2 分鐘保持翠綠爽甜）。` : '原鑊慢火爆香薑蒜及香料，注入調味汁煮滾起香。', vegArr.length ? `In the same wok, bloom aromatics and toss ${listEn(vegArr, '')} with a splash of water for 2 minutes until bright and tender-crisp.` : 'In the same wok, bloom the aromatics gently and bring the mixed sauce to a fragrant bubble.', 5);
+      wokStep4 = step('✨', '回鑊輕兜掛汁', 'Return to pan and glaze', `將 ${delZh}${groups.carbs.length ? ` 及已熟 ${listZh(groups.carbs, '')}` : ''} 回鑊，淋入調味汁輕手兜勻，令每件食材均勻掛汁。`, `Return ${delEn}${groups.carbs.length ? ` along with cooked ${listEn(groups.carbs, '')}` : ''} and the mixed sauce, tossing gently to coat.`, 4);
+    } else if (groups.carbs.length && (groups.eggs.length || groups.heartyProteins.length || groups.tenderVeg.length)) {
+      const nonCarb = [...groups.heartyProteins, ...groups.eggs, ...groups.hardVeg, ...groups.tomatoes, ...groups.tenderVeg];
+      const carbZh = listZh(groups.carbs, '主食');
+      const carbEn = listEn(groups.carbs, 'cooked starch');
+      wokStep2 = step('🔥', '爆香配料與蛋白質', 'Sear proteins and aromatics', `熱鑊落油爆香香料，先將 ${listZh(nonCarb, hero)} 炒至乾身香口。`, `Heat oil in the wok, bloom aromatics, and stir-fry ${listEn(nonCarb, heroEn)} until fragrant and cooked.`, 5);
+      wokStep3 = step('🍚', '落主食炒出鑊氣', 'Toss starch over lively heat', `加入已煮熟瀝乾嘅 ${carbZh}，用鑊鏟撥散，大火快炒至粒粒分明、乾爽有鑊氣。`, `Add the cooked, drained ${carbEn}, breaking up any clumps and tossing over lively heat until hot and aromatic.`, 5);
+      wokStep4 = step('🥢', '灒入調味兜勻', 'Season along the rim of the wok', '沿鑊邊淋入拌勻嘅調味汁激發香氣，快手翻炒均勻即可準備上碟。', 'Drizzle the mixed sauce around the hot rim of the wok so it sizzles, tossing everything evenly.', 3);
+    }
 
     const stepsByTool = {
       wok: [
         step('🔪', '切配與調味', 'Prep and season', genericPrep, genericPrepEn, 7),
-        step('🔥', '燒熱隻鑊', 'Heat the wok', '中大火燒熱鑊，加入少量油；先炒香薑、蒜或其他香料。', 'Heat the wok over medium-high heat and add a little oil; fry the ginger, garlic or other aromatics until fragrant first.', 3),
-        step('🥘', '先煮較耐熟食材', 'Cook the slower ingredients first', `加入 ${hero}，分散鋪開，炒至表面轉色並接近熟透。`, `Add ${heroEn}, spread it out and stir-fry until the surface changes color and it is nearly cooked through.`, 7),
-        step('🥬', '回鑊收汁', 'Return to the wok and reduce the sauce', '加入較快熟蔬菜及已拌好的調味汁，快速翻炒至汁薄薄掛在食材上。', 'Add the quick-cooking vegetables and the mixed sauce, and toss quickly until the sauce lightly coats the ingredients.', 5),
+        wokStep2,
+        wokStep3,
+        wokStep4,
         step('✨', '檢查與上碟', 'Check and serve', `${safetyFinish} 熄火後靜置 1 分鐘，再上碟。`, `${safetyFinishEn} Turn off the heat, rest for 1 minute, then serve.`, 2)
       ],
       'rice-cooker': [
@@ -222,13 +296,83 @@
       ],
       'air-fryer': [
         step('🔥', '預熱氣炸鍋', 'Preheat the air fryer', '以 190°C 預熱約 3 分鐘；不要在空籃放容易吹起的烘焙紙。', 'Preheat at 190°C for about 3 minutes; do not put loose baking paper in an empty basket, as it can blow around.', 4),
-        step('🥣', '薄薄拌油', 'Lightly coat with oil', tidy(`${genericPrep} ${preCookCarb} 食材薄薄拌油，分批排成單層。`), tidy(`${genericPrepEn} ${preCookCarbEn} Lightly coat the ingredients with oil and arrange them in a single layer, in batches.`), 7),
+        step('🥣', '薄薄拌油', 'Lightly coat with oil', tidy(`${genericPrep} 食材薄薄拌油，分批排成單層。`), tidy(`${genericPrepEn} Lightly coat the ingredients with oil and arrange them in a single layer, in batches.`), 7),
         step('💨', '氣炸與翻面', 'Air-fry and flip', '以 190°C 氣炸，中途拉出炸籃翻面；不同大小食材要分批。', 'Air-fry at 190°C, pulling out the basket to flip the ingredients halfway; cook pieces of different sizes in separate batches.', 15),
         step('✨', '檢查與調味', 'Check and season', `${safetyFinish} 完成後才拌入易焦的糖、蜜糖或新鮮香草。`, `${safetyFinishEn} Only toss in sugar, honey or fresh herbs, which burn easily, after cooking.`, 4)
       ]
     };
 
     return (stepsByTool[tool.id] || stepsByTool.pot).map((item, index) => ({ number: index + 1, ...item }));
+  }
+
+  function buildEngineChefAdvice(ingredients, seasonings, cuisine, flavor, tool, strictPantry) {
+    const groups = classifyIngredients(ingredients);
+    const tips = [];
+
+    if (groups.eggs.length && groups.tomatoes.length) {
+      tips.push({
+        categoryZh: '嫩蛋多汁秘訣',
+        categoryEn: 'Silky Egg & Tomato Secret',
+        textZh: '雞蛋加少許鹽打勻後先落鑊滑炒至七成熟盛起；番茄炒出濃汁並加半茶匙糖中和酸味後再回鑊合炒，蛋唔會老、汁亦唔會水汪汪。',
+        textEn: 'Scramble the seasoned eggs to 70% doneness and remove first; cook the tomatoes down with a pinch of sugar to balance acidity before folding the eggs back in.'
+      });
+    } else if (groups.delicateProteins.length) {
+      tips.push({
+        categoryZh: '魚蝦豆腐防碎貼士',
+        categoryEn: 'Keeping Delicate Proteins Intact',
+        textZh: '落鑊前一定要用廚紙印乾表面水分；熱鑊落油後先煎定型再翻面，避免頻繁兜炒整碎食材。',
+        textEn: 'Pat fish, shrimp, or tofu thoroughly dry with paper towels first; let a golden crust form undisturbed before flipping so pieces never break apart.'
+      });
+    } else if (groups.heartyProteins.length) {
+      tips.push({
+        categoryZh: '醃肉嫩滑貼士',
+        categoryEn: 'Velveting & Juicy Meat Tip',
+        textZh: '肉類切好後先用少許生抽（或鹽）抓勻，再落半茶匙油封住表面醃 5 分鐘，快炒或炆煮都會更嫩滑多汁。',
+        textEn: 'Toss sliced meat with a splash of soy sauce or salt first, then coat with half a teaspoon of oil for 5 minutes to lock in moisture.'
+      });
+    }
+
+    if (groups.hardVeg.length) {
+      tips.push({
+        categoryZh: '耐熟根莖處理',
+        categoryEn: 'Even-Cooking Root Vegetables',
+        textZh: '薯仔、甘筍或南瓜切薄片或細滾刀塊，煎香後加少許熱水冚蓋燜幾分鐘，比純乾炒更快粉糯入味。',
+        textEn: 'Slice potatoes, carrots, or pumpkin evenly thin and steam-simmer covered with a splash of hot water for a few minutes so the centers turn tender.'
+      });
+    } else if (groups.tenderVeg.length) {
+      tips.push({
+        categoryZh: '蔬菜翠綠爽脆',
+        categoryEn: 'Crisp Bright Greens',
+        textZh: '葉菜或西蘭花莖葉分開：先落菜莖炒 1 分鐘，再落菜葉同調味快兜即上碟，唔會出水變黃。',
+        textEn: 'Separate thick stems from tender leaves: cook stems 1 minute ahead and toss leaves in right at the end so greens stay vibrant and crisp.'
+      });
+    }
+
+    if (groups.carbs.length) {
+      tips.push({
+        categoryZh: '主食配搭建議',
+        categoryEn: 'Starch & Noodle Handling',
+        textZh: '冷飯炒之前用手輕輕抓鬆；粉麵煮至八九成熟瀝乾拌少許油防黐，回鑊吸汁最惹味。',
+        textEn: 'Loosen chilled rice before stir-frying; par-cook noodles or pasta just shy of al dente so they finish cooking while absorbing the pan sauce.'
+      });
+    }
+
+    const suggested = seasonings.filter((s) => s.suggested);
+    if (suggested.length && !strictPantry) {
+      tips.push({
+        categoryZh: '調味配搭建議',
+        categoryEn: 'Seasoning Balance',
+        textZh: `為配合「${flavor.label}」走向，建議補少許 ${suggested.map(zhName).join('、')}；如手頭冇齊，用現有鹽、油及香料一樣煮到好味。`,
+        textEn: `To bring out the ${flavor.labelEn.toLowerCase()} profile, adding a touch of ${joinEn(suggested.map(enSentenceName))} works great—or simply season to taste with what you have.`
+      });
+    }
+
+    return {
+      source: 'smart-rules',
+      summaryZh: `已按你手頭嘅 ${ingredients.map(zhName).join('、')} 特性，配搭「${cuisine.short} · ${flavor.label}」及${tool.short}編排分段煮法。`,
+      summaryEn: `Tailored cooking stages for your on-hand ingredients (${joinEn(ingredients.map(enSentenceName))}) in ${cuisine.shortEn} ${flavor.labelEn.toLowerCase()} style using ${tool.shortEn.toLowerCase()}.`,
+      tips
+    };
   }
 
   // Safety ---------------------------------------------------------------------------------------
@@ -338,7 +482,7 @@
     const selectedToolIds = Array.isArray(config.tools) ? config.tools : [];
     const tool = pickTool(selectedToolIds, timeLimit);
     const rawSeasonings = buildMeasuredItems(config.seasonings, servings, 'seasoning');
-    const seasonings = mergeFlavorAdditions(rawSeasonings, flavor, servings);
+    const seasonings = config.strictPantry ? rawSeasonings : mergeFlavorAdditions(rawSeasonings, flavor, servings);
     const safety = buildSafety([...ingredients, ...seasonings], config.dietaryNeeds || '');
     const steps = buildSteps(tool, {
       ingredients,
@@ -359,13 +503,20 @@
       : '';
     const hero = zhName(ingredients[0]);
     const heroEn = enName(ingredients[0]);
+    const second = ingredients[1] ? zhName(ingredients[1]) : '';
+    const secondEn = ingredients[1] ? enName(ingredients[1]) : '';
+    const dishTitleZh = second ? `${cuisine.short}${flavor.label} ${hero}配${second}` : `${cuisine.short}${flavor.label} ${hero}`;
+    const dishTitleEn = secondEn
+      ? titleCase(`${cuisine.shortEn} ${flavor.labelEn} ${heroEn} with ${secondEn}`)
+      : titleCase(`${cuisine.shortEn} ${flavor.labelEn} ${heroEn}`);
+    const chefAdvice = buildEngineChefAdvice(ingredients, seasonings, cuisine, flavor, tool, Boolean(config.strictPantry));
     const now = new Date();
 
     return {
       id: `recipe-${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
       createdAt: now.toISOString(),
-      title: `${cuisine.short}${flavor.label} ${hero}`,
-      titleEn: titleCase(`${cuisine.shortEn} ${flavor.labelEn} ${heroEn}`),
+      title: dishTitleZh,
+      titleEn: dishTitleEn,
       description: `${cuisine.note}。以${tool.short}完成，味道走向係${flavor.description}。`,
       descriptionEn: `${cuisine.noteEn}. Cooked ${tool.phraseEn}; flavor profile: ${flavor.descriptionEn}.`,
       cuisine,
@@ -391,6 +542,7 @@
       favorite: false,
       rating: 0,
       notes: '',
+      chefAdvice,
       sourceInput: {
         ingredients: String(config.ingredients || ''),
         seasonings: String(config.seasonings || ''),
@@ -424,6 +576,9 @@
     findGlossary,
     nameVariants,
     generateRecipe,
+    buildSafety,
+    buildBudget,
+    classifyIngredients,
     formatGrams,
     formatGramsEn,
     formatMoney

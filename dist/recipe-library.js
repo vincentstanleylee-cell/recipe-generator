@@ -216,6 +216,26 @@
     c('chili', '', '辣椒|紅辣椒|紅椒粒|紅椒絲|紅椒碎|辣椒絲|椒絲|~=紅椒', 'chili|chilli|chili pepper|red chili|red chili pepper|diced red chili|julienned red chili|red chili slivers|sliced red chili'),
     c('dried-chili', '', '乾辣椒', 'dried chili|dried chilies|dried chillies'),
     c('basil', '', '九層塔|羅勒|金不換|泰國羅勒', 'basil|thai basil|holy basil|fresh basil|sweet basil'),
+    c('tomato', '', '番茄|蕃茄', 'tomato'),
+    c('potato', '', '薯仔|馬鈴薯|土豆', 'potato'),
+    c('sweet-potato', '', '番薯|地瓜', 'sweet potato'),
+    c('eggplant', '', '茄子|矮瓜', 'eggplant|aubergine'),
+    c('spinach', '', '菠菜', 'spinach'),
+    c('cabbage', '', '椰菜|高麗菜|包菜', 'cabbage'),
+    c('bok-choy', '', '白菜|小白菜|上海青', 'bok choy|pak choi|baby bok choy'),
+    c('napa-cabbage', '', '大白菜|紹菜|津白', 'napa cabbage|chinese cabbage'),
+    c('cucumber', '', '青瓜|黃瓜', 'cucumber'),
+    c('zucchini', '', '翠玉瓜|節瓜', 'zucchini|courgette|hairy gourd'),
+    c('winter-melon', '', '冬瓜', 'winter melon'),
+    c('lettuce', '', '生菜|唐生菜|西生菜', 'lettuce|iceberg lettuce|romaine'),
+    c('enoki', 'mushroom', '金針菇|金菇', 'enoki|enoki mushroom'),
+    c('king-oyster-mushroom', 'mushroom', '杏鮑菇|雞髀菇', 'king oyster mushroom'),
+    c('tofu-puff', '', '豆卜|豆腐卜', 'tofu puff|fried tofu puff'),
+    c('luncheon-meat', '', '午餐肉|餐肉', 'luncheon meat|spam'),
+    c('ham', '', '火腿', 'ham'),
+    c('bacon', '', '煙肉|培根', 'bacon'),
+    c('sausage', '', '香腸|腸仔', 'sausage|frankfurter'),
+    c('lime', '', '青檸', 'lime|lime juice'),
     // Rice, noodles, flour and starch
     c('cooked-rice', '', '白飯|熟白飯|熟冷白飯|熟凍飯|冷飯|米飯|隔夜飯|=飯', 'cooked rice|steamed rice|cold cooked rice|chilled cooked rice|leftover rice|~rice|~white rice'),
     c('raw-rice', '', '絲苗米|白米|大米|生米|=米', 'long grain rice|long grain fragrant rice|raw rice|uncooked rice|white rice|~rice'),
@@ -226,6 +246,8 @@
     c('flat-rice-noodles', 'noodles', '沙河粉|河粉|粿條', 'flat rice noodles|fresh flat rice noodles|ho fun'),
     c('rice-vermicelli', 'noodles', '乾米粉|米粉', 'rice vermicelli|dry rice vermicelli soaked|rice noodles'),
     c('glass-noodles', 'noodles', '龍口粉絲|粉絲', 'glass noodles|cellophane noodles'),
+    c('udon', 'noodles', '烏冬', 'udon|udon noodles'),
+    c('pasta', '', '意粉|意大利粉|通粉|意麵', 'pasta|spaghetti|macaroni|penne'),
     c('plain-flour', '', '麵粉|低筋麵粉|中筋麵粉|高筋麵粉', 'flour|plain flour|all-purpose flour|low-gluten flour|wheat flour'),
     c('rice-flour', '', '粘米粉|在來米粉', 'rice flour'),
     c('wheat-starch', '', '澄麵|澄麵粉|澄粉', 'wheat starch'),
@@ -247,6 +269,8 @@
     c('evaporated-milk', '', '淡奶', 'evaporated milk'),
     c('coconut-milk', '', '椰漿|椰奶', 'coconut milk'),
     c('butter', '', '牛油|奶油', 'butter'),
+    c('cheese', '', '芝士|起司', 'cheese|cheddar|parmesan|mozzarella'),
+    c('cream', '', '忌廉|鮮忌廉', 'cream|heavy cream|whipping cream'),
     // Seasonings, sauces and oils
     c('soy-sauce', '', '豉油|醬油|=豉', 'soy sauce|soya sauce|soy'),
     c('soy-light', 'soy-sauce', '生抽', 'light soy sauce'),
@@ -614,17 +638,57 @@
   function cleanInputName(value) {
     return String(value || '')
       .replace(/[（(][^）)]*[）)]/g, ' ')
+      .replace(/^(?:屋企有|手頭有|雪櫃有|我有|剩低|仲有|少少|一啲|些少|i\s+have|we\s+have|got\s+some|some|a\s+bit\s+of|a\s+little)\s*/i, '')
       .replace(amountPattern, ' ')
       .replace(leadingCountPattern, '')
+      .replace(/^(?:[一二兩三四五六七八九十半]+)\s*(?:隻|只|個|條|塊|片|粒|瓣|棵|份|包|盒|罐)\s*(?=\S)/i, '')
       .replace(/\s+/g, ' ')
       .trim();
   }
 
-  function splitInput(value) {
-    return String(value || '')
+  function splitNaturalClauses(rawText) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return [];
+    return raw
       .split(inputSeparators)
+      .flatMap((chunk) => {
+        const trimmed = chunk.trim();
+        if (!trimmed) return [];
+        // Protect fixed compound seasonings like "salt and pepper" or "sweet and sour"
+        if (/^(?:salt\s+and\s+pepper|sweet\s+and\s+sour)$/i.test(trimmed)) return [trimmed];
+        return trimmed.split(/\s*(?:同埋|加埋|以及|仲有|(?:\s+and\s+)|(?:\s+with\s+)|(?:\s+plus\s+)|[同和配])\s*/i);
+      })
       .map(cleanInputName)
-      .filter(Boolean);
+      .filter((item) => item && !/^(?:唔要辣|唔好辣|少辣|走辣|快手|急|純素|素食|無麩質|no\s+spicy?|not\s+spicy|quick|fast|vegan|vegetarian|gluten[- ]free)$/i.test(item));
+  }
+
+  function splitInput(value) {
+    return splitNaturalClauses(value);
+  }
+
+  // Primary fresh meats, poultry and seafood: a library dish requiring one of these must not be
+  // recommended when the user has none of it (e.g. Tomato + Egg must never match Shrimp & Eggs).
+  const freshProteinRoots = new Set([
+    'chicken', 'chicken-feet', 'duck', 'goose', 'squab',
+    'pork', 'pork-trotter', 'char-siu', 'cured-sausage', 'cured-pork', 'salted-fish',
+    'beef', 'lamb',
+    'shrimp', 'wonton', 'crab', 'crab-roe', 'fish', 'squid', 'clam', 'scallop', 'oyster', 'jellyfish',
+    'luncheon-meat', 'ham', 'bacon', 'sausage'
+  ]);
+
+  function isFreshProteinConcept(id) {
+    for (let cur = id; cur; cur = conceptParent[cur]) {
+      if (freshProteinRoots.has(cur)) return true;
+    }
+    return false;
+  }
+
+  function profileHasFreshProtein(profile) {
+    if (!profile || !profile.concepts) return false;
+    for (const id of profile.concepts) {
+      if (isFreshProteinConcept(id)) return true;
+    }
+    return false;
   }
 
   // "鮮菜心/豆苗" and "lard or butter" offer a choice: any one of them satisfies the item.
@@ -787,9 +851,9 @@
     'RC-0120', // 薑蔥炒蟹 Stir-fried crab with ginger and scallions
     'RC-0106', // 柱侯蘿蔔牛腩 Chu Hou braised beef brisket with daikon
     'RC-0125', // 薑蔥生蠔 Stir-fried fresh oysters with ginger and scallion
-    'RC-0139', // 薑蔥蒸雞 Ginger and scallion steamed chicken
+    'RC-0139', // 薑蔥炒雞煲 Ginger and scallion chicken claypot
     'RC-0184', // 家常豆腐 Home-style tofu
-    'RC-0301'  // 九層塔三杯雞 Basil three-cup chicken
+    'RC-0115'  // 蠔油芥蘭 Gai lan in oyster sauce
   ]);
 
   function recommendRecipes(records, config) {
@@ -905,6 +969,7 @@
       return recommendRecipes(records, config);
     }
     const timeLimit = Number(settings.timeLimit) || 0;
+    const userFreshProteins = mainInputs.filter((input) => profileHasFreshProtein(pantryProfile(input)));
 
     return (records || [])
       .filter(isVisibleByDefault)
@@ -921,11 +986,14 @@
         const seasonings = requirements.filter(({ item }) => item.role === 'seasoning');
         const matchedMain = main.filter((entry) => entry.matchedBy);
         const matchedSeasonings = seasonings.filter((entry) => entry.matchedBy);
-        const missingMain = main.filter((entry) => !entry.matchedBy).map(({ item }) => ingredientLabel(item));
+        const missingMainEntries = main.filter((entry) => !entry.matchedBy);
+        const missingMain = missingMainEntries.map(({ item }) => ingredientLabel(item));
         const missingSeasonings = seasonings.filter((entry) => !entry.matchedBy).map(({ item }) => ingredientLabel(item));
+        const missingFreshProtein = missingMainEntries.some(({ item }) => profileHasFreshProtein(requirementProfile(item)));
+        const isUsed = (input) => items.some((item) => pantryItemMatches(input, item));
+        const usedUserFreshProtein = !userFreshProteins.length || userFreshProteins.some((input) => isUsed(input));
         const mainCoverage = main.length ? matchedMain.length / main.length : 0;
         const seasoningCoverage = seasonings.length ? matchedSeasonings.length / seasonings.length : 1;
-        const isUsed = (input) => items.some((item) => pantryItemMatches(input, item));
         const unusedMain = mainInputs.filter((input) => !isUsed(input));
         const unusedSeasonings = seasoningInputs.filter((input) => !isUsed(input));
         const inputUse = mainInputs.length ? (mainInputs.length - unusedMain.length) / mainInputs.length : 1;
@@ -944,6 +1012,8 @@
           mainCoverage,
           seasoningCoverage,
           inputUse,
+          missingFreshProtein,
+          usedUserFreshProtein,
           matched: requirements.filter((entry) => entry.matchedBy).map(({ item }) => ingredientLabel(item)),
           missingMain,
           missingSeasonings,
@@ -955,6 +1025,7 @@
         };
       })
       .filter((candidate) => candidate.matched.length && candidate.mainCoverage >= 0.5)
+      .filter((candidate) => !candidate.missingFreshProtein && candidate.usedUserFreshProtein)
       .filter((candidate) => !settings.strictPantry || candidate.missing.length === 0)
       .sort((left, right) => (
         right.score - left.score
@@ -1057,6 +1128,138 @@
     if (Number(values.sweet) >= 3) return '🍯';
     if (Number(values.sour) >= 3) return '🍋';
     return '🥢';
+  }
+
+  function substitutionHintFor(item) {
+    const text = normalize(`${item.nameZh || ''} ${item.nameEn || ''}`);
+    if (/紹興酒|米酒|料酒|花雕|玫瑰露|shaoxing|rice wine|rose wine/.test(text)) {
+      return ['可用米酒、清酒或乾雪莉酒代替料酒；無酒精可用清水加兩片薑去腥。', 'Substitute rice wine, dry sake, or dry sherry; for alcohol-free, use water steeped with 2 ginger slices.'];
+    }
+    if (/蠔油|鮑汁|oyster sauce|abalone sauce/.test(text)) {
+      return ['冇蠔油可用生抽加少許糖（約 2:1）調出鹹鮮回甘；素食可用香菇素蠔油。', 'No oyster sauce? Mix light soy sauce with a pinch of sugar (about 2:1), or use mushroom oyster sauce.'];
+    }
+    if (/生粉|粟粉|太白粉|澱粉|cornstarch|starch/.test(text)) {
+      return ['冇生粉可用木薯粉、馬鈴薯澱粉或少許麵粉開水埋芡；醃肉時加半茶匙油亦能鎖汁。', 'No cornstarch? Potato starch, tapioca starch, or a pinch of flour mixed with cold water works; a teaspoon of oil still seals meat juices.'];
+    }
+    if (/老抽|dark soy/.test(text)) {
+      return ['老抽主要負責上色；可改用少許生抽加半茶匙黃糖炒出焦糖色澤。', 'Dark soy is mainly for color; substitute a splash of light soy sauce plus half a teaspoon of brown sugar.'];
+    }
+    if (/蒸魚豉油|甜豉油|seasoned soy/.test(text)) {
+      return ['可用生抽加少許糖、幾滴麻油及一湯匙熱水拌勻代替蒸魚豉油。', 'Mix light soy sauce with a pinch of sugar, a drop of sesame oil, and a tablespoon of hot water.'];
+    }
+    if (/生抽|豉油|醬油|light soy|soy sauce/.test(text)) {
+      return ['冇生抽可用普通豉油減半份量，或以幼鹽加少許高湯代替鹹鮮味。', 'Use regular all-purpose soy sauce (slightly less), or salt with a splash of broth.'];
+    }
+    if (/柱侯|海鮮醬|豆豉|麵豉|沙嗲|chu hou|hoisin|black bean|satay/.test(text)) {
+      return ['欠缺專用醬料時，可用蠔油（或生抽）加蒜蓉、少許糖同麻油調成濃香醬底。', 'Without the specialty paste, blend oyster sauce (or soy sauce) with minced garlic, a pinch of sugar, and sesame oil.'];
+    }
+    if (/冰糖|黃糖|片糖|麥芽糖|rock sugar|brown sugar|maltose/.test(text)) {
+      return ['可用等量白砂糖或少許蜜糖代替冰糖／片糖，收汁時留意火候免焦。', 'Substitute regular white sugar or a touch of honey, watching the heat closely while reducing.'];
+    }
+    if (/麻油|芝麻油|sesame oil/.test(text)) {
+      return ['麻油屬出鍋增香，欠缺時可省略，或加少許熟白芝麻／花生油提香。', 'Sesame oil is a finishing aroma; omit if unavailable or top with toasted sesame seeds.'];
+    }
+    if (/白醋|浙醋|米醋|vinegar/.test(text)) {
+      return ['可用檸檬汁、米醋或蘋果醋以同份量代替酸香。', 'Substitute an equal splash of lemon juice, rice vinegar, or apple cider vinegar.'];
+    }
+    return null;
+  }
+
+  function buildLibraryChefAdvice(record, inputMatch, config) {
+    const tips = [];
+    const method = normalize(record.method);
+    if (/stir-fry|pan-fry/.test(method)) {
+      tips.push({
+        categoryZh: '火候與鑊氣',
+        categoryEn: 'Heat & Wok Technique',
+        textZh: '快炒菜最緊要預先調好碗汁、食材抹乾水分；熱鑊凍油落肉先煎香一面再翻動，蔬菜最後落先夠爽脆。',
+        textEn: 'Pre-mix your sauce bowl and pat ingredients dry before heating the pan; sear proteins undisturbed first and toss greens in last so they stay crisp.'
+      });
+    } else if (/steam/.test(method)) {
+      tips.push({
+        categoryZh: '蒸煮秘訣',
+        categoryEn: 'Steaming Tip',
+        textZh: '一定要等水大滾先放蒸碟落鍋，中途唔好揭蓋；食材攤平唔重疊，受熱先會均勻嫩滑。',
+        textEn: 'Bring the water to a full rolling boil before placing the dish in, keep the lid closed, and spread pieces in an even layer for silky doneness.'
+      });
+    } else if (/braise|simmer|boil/.test(method)) {
+      tips.push({
+        categoryZh: '炆煮入味',
+        categoryEn: 'Braising & Simmering',
+        textZh: '先爆香薑蒜同主料表面封汁，再落熱水或湯轉中小火慢炆；最後開蓋大火收濃醬汁掛面。',
+        textEn: 'Brown aromatics and the main protein first, add warm liquid to simmer gently, then uncover at the end to reduce the sauce into a glossy glaze.'
+      });
+    } else {
+      tips.push({
+        categoryZh: '烤焗要訣',
+        categoryEn: 'Roasting & Baking',
+        textZh: '入爐前確保表面乾爽並預熱足夠溫度；出爐後靜置幾分鐘先切件，肉汁唔會流失。',
+        textEn: 'Preheat thoroughly and pat surfaces dry before roasting; rest for a few minutes before slicing to keep the juices inside.'
+      });
+    }
+
+    if (inputMatch && !inputMatch.isRecommendation) {
+      const missing = inputMatch.missing || [];
+      if (missing.length) {
+        const specificSwaps = [];
+        const seenSwap = new Set();
+        missing.forEach((m) => {
+          const hint = substitutionHintFor(m);
+          if (hint && !seenSwap.has(hint[0]) && specificSwaps.length < 2) {
+            seenSwap.add(hint[0]);
+            specificSwaps.push(hint);
+          }
+        });
+        if (specificSwaps.length) {
+          tips.push({
+            categoryZh: '缺漏調味替代',
+            categoryEn: 'Smart Substitutions',
+            textZh: specificSwaps.map((s) => s[0]).join(' '),
+            textEn: specificSwaps.map((s) => s[1]).join(' ')
+          });
+        } else {
+          const missZh = missing.slice(0, 4).map((m) => m.nameZh).join('、');
+          const missEn = missing.slice(0, 4).map((m) => m.nameEn).join(', ');
+          tips.push({
+            categoryZh: '準備與替換',
+            categoryEn: 'Pantry Check',
+            textZh: `呢道菜仲會用到 ${missZh}；如手頭欠缺個別副料，可用屋企相近嘅基礎鹽、糖、油微調味道。`,
+            textEn: `This dish also calls for ${missEn}; if you are short on minor seasonings, balance to taste with basic salt, sugar, and cooking oil.`
+          });
+        }
+      }
+
+      const unused = inputMatch.unusedMain || [];
+      if (unused.length) {
+        const unusedJoinedZh = unused.join('、');
+        const unusedJoinedEn = unused.join(', ');
+        const hasCarb = unused.some((u) => /飯|米|麵|粉|烏冬|意粉|rice|noodle|pasta|udon/i.test(u));
+        tips.push({
+          categoryZh: '善用手頭餘下食材',
+          categoryEn: 'Using Your Extra Ingredients',
+          textZh: hasCarb
+            ? `你手頭仲有 ${unusedJoinedZh}：可以煮熟墊底或配住呢道菜嘅醬汁一齊食，唔使浪費。`
+            : `你手頭仲有 ${unusedJoinedZh}：可切細喺收汁前 2–3 分鐘一齊落鑊快炒吸收醬香，或者清炒做配菜。`,
+          textEn: hasCarb
+            ? `You also have ${unusedJoinedEn}: serve this dish hot right over it so the starch soaks up all the savory sauce.`
+            : `You also have ${unusedJoinedEn}: slice and toss into the pan for the final 2–3 minutes to soak up the sauce, or serve alongside as a quick side.`
+        });
+      }
+    }
+
+    const summaryZh = inputMatch && !inputMatch.isRecommendation
+      ? `根據你手頭嘅食材，推薦「${record.title_zh_hant}」（${record.flavor_name_zh_hant || '經典風味'}，約 ${Number(record.total_minutes) || 30} 分鐘）。`
+      : `為你挑選經典菜式「${record.title_zh_hant}」，步驟清晰，適合家庭廚房製作。`;
+    const summaryEn = inputMatch && !inputMatch.isRecommendation
+      ? `Based on what you have on hand, "${record.title_en}" (${record.flavor_name_en || 'Classic style'}, ~${Number(record.total_minutes) || 30} min) is a strong fit.`
+      : `Selected classic dish "${record.title_en}" with step-by-step home kitchen guidance.`;
+
+    return {
+      source: 'smart-rules',
+      summaryZh,
+      summaryEn,
+      tips
+    };
   }
 
   function toAppRecipe(record, targetServings, options) {
@@ -1184,6 +1387,7 @@
       favorite: false,
       rating: 0,
       notes: '',
+      chefAdvice: buildLibraryChefAdvice(record, inputMatch, config),
       sourceInput,
       importedMeta: {
         sourceId: record.id,
@@ -1230,6 +1434,7 @@
     matchRecipe,
     explainNoMatch,
     scaleQuantity,
+    buildLibraryChefAdvice,
     toAppRecipe,
     dishFamilies,
     deriveRecipeTags,

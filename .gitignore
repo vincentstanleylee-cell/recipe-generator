@@ -20,6 +20,10 @@
 !/tools/**
 !/reports/
 !/reports/**
+!/worker/
+!/worker/wrangler.jsonc
+!/worker/src/
+!/worker/src/**
 
 # Safety net (keep last): never publish secrets or junk, even inside allowed folders.
 .env
@@ -28,6 +32,8 @@
 *.pem
 *.key
 node_modules/
+.wrangler/
+.dev.vars
 *.log
 .DS_Store
 Thumbs.db

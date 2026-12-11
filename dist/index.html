@@ -23,7 +23,7 @@
     <div class="header-actions">
       <span class="offline-badge"><span aria-hidden="true">●</span> <span class="zh">離線可用</span><span class="en inline" lang="en">Works offline</span></span>
       <button class="secondary-button" id="open-ai" type="button">
-        <span aria-hidden="true">✦</span> <span class="zh">AI 設定</span><span class="en inline" lang="en">AI settings</span> <span class="count-badge" id="ai-status-badge">Claude</span>
+        <span aria-hidden="true">✦</span> <span class="zh">AI 設定</span><span class="en inline" lang="en">AI settings</span> <span class="count-badge" id="ai-status-badge">Cloud AI</span>
       </button>
       <button class="secondary-button" id="open-library" type="button">
         <span class="zh">食譜庫</span><span class="en inline" lang="en">Recipe library</span> <span class="count-badge" id="library-count-badge">100</span>
@@ -55,10 +55,17 @@
 
         <form id="recipe-form" novalidate>
           <label class="field field-wide" for="ingredients">
-            <span><span class="zh">主要食材</span><span class="en inline" lang="en">Main ingredients</span></span>
-            <textarea id="ingredients" rows="3" placeholder="例如：雞腿肉、白飯、菜心（可留空自動推薦）· e.g. chicken thigh, rice, choy sum (leave blank for recommendations)">牛肉、菜心</textarea>
-            <small><span class="zh">用逗號或換行分隔。可選填克數，例如「雞肉 300g」；亦可留空由系統推薦。</span><span class="en" lang="en">Separate with commas or new lines. You can add grams, e.g. "chicken 300g", or leave blank for recommendations.</span></small>
+            <span><span class="zh">主要食材（手頭有乜就打乜）</span><span class="en inline" lang="en">What ingredients do you have on hand?</span></span>
+            <textarea id="ingredients" rows="3" placeholder="例如：雞翼、薯仔 / 番茄、雞蛋、蔥 / salmon, broccoli, rice（亦可直接打句子）">牛肉、菜心</textarea>
+            <small><span class="zh">可輸入食材清單或自然句子（如「有兩隻蛋同番茄，唔要辣」），亦可註明克數如「雞肉 300g」。</span><span class="en" lang="en">Type a list or a natural phrase (e.g. "2 eggs and tomatoes, not spicy"), with optional grams like "chicken 300g".</span></small>
           </label>
+          <div class="pantry-presets" id="pantry-presets" aria-label="快速試用食材組合 · Quick pantry examples">
+            <span class="pantry-presets-label"><span class="zh">一鍵試吓手頭食材：</span><span class="en inline" lang="en">Try an on-hand pantry:</span></span>
+            <button class="preset-chip" type="button" data-ingredients="番茄、雞蛋、蔥" data-seasonings="鹽、糖、食用油" data-cuisine="cantonese" data-flavor="sweet-sour"><span class="zh">🍅 番茄 + 雞蛋</span><span class="en inline" lang="en">Tomato &amp; egg</span></button>
+            <button class="preset-chip" type="button" data-ingredients="雞翼、薯仔" data-seasonings="生抽、老抽、蒜、糖、油" data-cuisine="cantonese" data-flavor="soy-savory"><span class="zh">🍗 雞翼 + 薯仔</span><span class="en inline" lang="en">Wings &amp; potato</span></button>
+            <button class="preset-chip" type="button" data-ingredients="salmon, broccoli, rice" data-seasonings="salt, black pepper, garlic, olive oil" data-cuisine="mediterranean" data-flavor="garlic-herb"><span class="zh">🐟 三文魚 + 西蘭花 + 飯</span><span class="en inline" lang="en">Salmon, broccoli &amp; rice</span></button>
+            <button class="preset-chip" type="button" data-ingredients="蝦、雞蛋、蔥" data-seasonings="鹽、白胡椒、花生油" data-cuisine="cantonese" data-flavor="ginger-scallion"><span class="zh">🦐 蝦 + 雞蛋 + 蔥</span><span class="en inline" lang="en">Shrimp &amp; egg</span></button>
+          </div>
 
           <label class="field field-wide" for="seasonings">
             <span><span class="zh">已有調味料</span><span class="en inline" lang="en">Seasonings you have</span></span>
@@ -197,6 +204,17 @@
             <h2 id="dish-picker-title"><span class="zh">挑選你想煮嘅菜式</span><span class="en" lang="en">Select the dish you want to cook</span></h2>
             <p class="dish-picker-subtitle" id="dish-picker-subtitle"><span class="zh">AI 與系統已按你嘅材料同要求整理出以下可行菜式，請挑選你想煮邊一道：</span><span class="en" lang="en">Review the candidate dishes below and choose which one you would like to cook:</span></p>
           </div>
+          <div class="picker-advice-card" id="picker-advice-card" hidden>
+            <div class="ai-analysis-heading">
+              <span class="ai-analysis-icon" aria-hidden="true">✦</span>
+              <div>
+                <p class="section-kicker"><span class="zh">大廚智能建議</span><span class="en inline" lang="en">Chef smart advice</span></p>
+                <h3><span class="zh">手頭食材分析與煮食貼士</span><span class="en" lang="en">Pantry analysis and cooking advice</span></h3>
+              </div>
+            </div>
+            <p id="picker-advice-summary"></p>
+            <ul class="chef-advice-list" id="picker-advice-list"></ul>
+          </div>
           <div class="dish-picker-grid" id="dish-picker-grid"></div>
         </section>
 
@@ -242,11 +260,12 @@
             <div class="ai-analysis-heading">
               <span class="ai-analysis-icon" aria-hidden="true">✦</span>
               <div>
-                <p class="section-kicker"><span class="zh">AI 智能分析</span><span class="en inline" lang="en">AI smart analysis</span></p>
-                <h3 id="ai-analysis-title"><span class="zh">材料分析與食譜挑選</span><span class="en" lang="en">Ingredient analysis and recipe selection</span></h3>
+                <p class="section-kicker"><span class="zh">大廚智能建議</span><span class="en inline" lang="en">Chef smart advice</span></p>
+                <h3 id="ai-analysis-title"><span class="zh">手頭食材分析與煮食貼士</span><span class="en" lang="en">Pantry analysis and cooking advice</span></h3>
               </div>
             </div>
             <p id="ai-analysis-summary"></p>
+            <ul class="chef-advice-list" id="ai-advice-list"></ul>
           </section>
 
           <section class="match-options" id="match-options" aria-labelledby="match-options-title" hidden>
@@ -442,26 +461,30 @@
     </div>
     <form class="ai-form" id="ai-form">
       <p class="dialog-intro">
-        <span class="zh">支援 Claude API（預設 Sonnet 5.5 Max）及 ChatGPT API。AI 會分析你輸入嘅所有食材，為你整理出所有可能嘅食譜選擇。金鑰只會保存在本機。</span>
-        <span class="en" lang="en">Supports Claude API (default Sonnet 5.5 Max) and ChatGPT API. AI analyzes your input to present all possible recipes. Keys are stored locally only.</span>
+        <span class="zh">預設已啟用內置雲端 AI 大廚（免金鑰），會按你手頭食材提供煮食建議及度身食譜。你亦可切換至自己嘅 Claude、ChatGPT、Gemini 或 Grok 金鑰，或純離線模式。</span>
+        <span class="en" lang="en">Built-in Cloud AI Chef is active out of the box (no key required) for tailored advice and custom recipes. You can also use your own Claude, ChatGPT, Gemini, or Grok key, or offline rules.</span>
       </p>
 
       <div class="field-grid">
         <label class="field" for="ai-provider">
           <span><span class="zh">AI 服務商</span><span class="en inline" lang="en">AI provider</span></span>
           <select id="ai-provider">
+            <option value="cloudflare" selected>內置雲端 AI 大廚（免金鑰） · Built-in Cloud AI Chef</option>
             <option value="claude">Claude (Anthropic)</option>
             <option value="openai">ChatGPT (OpenAI)</option>
-            <option value="disabled">關閉 AI · 離線模式 / Disabled (Offline)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="grok">xAI Grok</option>
+            <option value="disabled">關閉 AI · 離線智能規則 / Disabled (Offline)</option>
           </select>
         </label>
 
         <label class="field" for="ai-model">
           <span><span class="zh">模型</span><span class="en inline" lang="en">Model</span></span>
           <select id="ai-model">
-            <option value="claude-sonnet-5.5-max" selected>Claude Sonnet 5.5 Max (claude-sonnet-5.5-max)</option>
-            <option value="claude-3-5-sonnet-latest">Claude 3.5 Sonnet (claude-3-5-sonnet-latest)</option>
-            <option value="claude-3-7-sonnet-latest">Claude 3.7 Sonnet (claude-3-7-sonnet-latest)</option>
+            <option value="@cf/meta/llama-3.3-70b-instruct-fp8-fast" selected>Cloud AI Chef · Llama 3.3 70B Fast</option>
+            <option value="@cf/qwen/qwen3.8-27b">Cloud AI Chef · Qwen 3.8 27B</option>
+            <option value="@cf/openai/gpt-oss-120b">Cloud AI Chef · OpenAI GPT-OSS 120B</option>
+            <option value="@cf/google/gemma-4-26b-a4b-it">Cloud AI Chef · Google Gemma 4 26B</option>
             <option value="custom">自訂模型 · Custom model</option>
           </select>
         </label>
@@ -469,16 +492,16 @@
 
       <label class="field field-wide" id="ai-custom-model-wrap" for="ai-custom-model" hidden>
         <span><span class="zh">自訂模型名稱</span><span class="en inline" lang="en">Custom model ID</span></span>
-        <input id="ai-custom-model" type="text" placeholder="例如：claude-sonnet-5.5-max · e.g. claude-sonnet-5.5-max">
+        <input id="ai-custom-model" type="text" placeholder="例如：claude-sonnet-4-5 · e.g. claude-sonnet-4-5">
       </label>
 
-      <label class="field field-wide" for="ai-key">
+      <label class="field field-wide" id="ai-key-wrap" for="ai-key" hidden>
         <span><span class="zh">API 金鑰</span><span class="en inline" lang="en">API key</span></span>
         <span class="input-suffix">
-          <input id="ai-key" type="password" autocomplete="off" placeholder="sk-ant-... / sk-...">
+          <input id="ai-key" type="password" autocomplete="off" placeholder="sk-ant-... / sk-... / AIza... / xai-...">
           <button class="text-button" id="toggle-ai-key" type="button"><span class="zh">顯示</span><span class="en inline" lang="en">Show</span></button>
         </span>
-        <small><span class="zh">Claude API 金鑰以 sk-ant- 開頭；ChatGPT 以 sk- 開頭。只儲存於本機瀏覽器。</span><span class="en" lang="en">Claude keys start with sk-ant-; ChatGPT keys start with sk-. Stored locally only.</span></small>
+        <small><span class="zh">金鑰只儲存於本機瀏覽器，不會上傳到公開網站。</span><span class="en" lang="en">Keys are stored locally in your browser only and never published.</span></small>
       </label>
 
       <label class="field field-wide" for="ai-endpoint">

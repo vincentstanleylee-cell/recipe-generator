@@ -6,38 +6,59 @@
   'use strict';
 
   const STORAGE_KEY = 'recipe-generator.ai.v1';
+  const CLOUDFLARE_WORKER_URL = 'https://tonight-recipe-ai.vincent-stanley-lee.workers.dev';
 
   const DEFAULT_CONFIG = {
-    provider: 'claude', // 'claude' | 'openai' | 'disabled'
+    provider: 'cloudflare', // 'cloudflare' | 'claude' | 'openai' | 'gemini' | 'grok' | 'disabled'
     apiKey: '',
-    model: 'claude-sonnet-5.5-max',
-    endpoint: 'https://api.anthropic.com',
+    model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    endpoint: CLOUDFLARE_WORKER_URL,
     enabled: true
   };
 
   const PRESET_MODELS = {
+    cloudflare: [
+      { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Cloud AI Chef · Llama 3.3 70B Fast (免金鑰 · Default)' },
+      { id: '@cf/qwen/qwen3.8-27b', label: 'Cloud AI Chef · Qwen 3.8 27B (中英雙語 · Bilingual)' },
+      { id: '@cf/openai/gpt-oss-120b', label: 'Cloud AI Chef · OpenAI GPT-OSS 120B' },
+      { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Cloud AI Chef · Google Gemma 4 26B' }
+    ],
     claude: [
-      { id: 'claude-sonnet-5.5-max', label: 'Claude Sonnet 5.5 Max (claude-sonnet-5.5-max)' },
-      { id: 'claude-3-5-sonnet-latest', label: 'Claude 3.5 Sonnet (claude-3-5-sonnet-latest)' },
-      { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet (claude-3-7-sonnet-latest)' }
+      { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5 (claude-sonnet-4-5)' },
+      { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet (claude-3-7-sonnet-latest)' },
+      { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku (claude-3-5-haiku-latest)' }
     ],
     openai: [
+      { id: 'gpt-4.1-mini', label: 'ChatGPT (gpt-4.1-mini)' },
       { id: 'gpt-4o-mini', label: 'ChatGPT (gpt-4o-mini)' },
       { id: 'gpt-4o', label: 'ChatGPT (gpt-4o)' },
       { id: 'o3-mini', label: 'ChatGPT (o3-mini)' }
+    ],
+    gemini: [
+      { id: 'gemini-2.5-flash', label: 'Google Gemini 2.5 Flash' },
+      { id: 'gemini-2.5-pro', label: 'Google Gemini 2.5 Pro' }
+    ],
+    grok: [
+      { id: 'grok-3-mini', label: 'xAI Grok 3 Mini' },
+      { id: 'grok-3', label: 'xAI Grok 3' }
     ]
   };
 
   const DEFAULT_ENDPOINTS = {
+    cloudflare: CLOUDFLARE_WORKER_URL,
     claude: 'https://api.anthropic.com',
-    openai: 'https://api.openai.com'
+    openai: 'https://api.openai.com',
+    gemini: 'https://generativelanguage.googleapis.com',
+    grok: 'https://api.x.ai'
   };
+
+  const STEP_ICONS = ['🔪', '🔥', '🥘', '🥬', '✨', '🍲'];
 
   function getStorage() {
     try {
       if (typeof localStorage !== 'undefined') return localStorage;
     } catch (_) {
-      // In private browsing or non-browser environments, return null
+      // Private browsing or Node environment
     }
     return null;
   }
@@ -49,12 +70,18 @@
       const raw = store.getItem(STORAGE_KEY);
       if (!raw) return { ...DEFAULT_CONFIG };
       const parsed = JSON.parse(raw);
+      // Migrate legacy unconfigured default (claude without any API key) to working built-in Cloud AI Chef
+      if (parsed && parsed.provider === 'claude' && !parsed.apiKey && (!parsed.endpoint || parsed.endpoint === 'https://api.anthropic.com')) {
+        return { ...DEFAULT_CONFIG };
+      }
+      const provider = parsed.provider || DEFAULT_CONFIG.provider;
+      const defaultModelForProvider = (PRESET_MODELS[provider] && PRESET_MODELS[provider][0] && PRESET_MODELS[provider][0].id) || DEFAULT_CONFIG.model;
       return {
-        provider: parsed.provider || DEFAULT_CONFIG.provider,
+        provider,
         apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-        model: typeof parsed.model === 'string' && parsed.model ? parsed.model : DEFAULT_CONFIG.model,
-        endpoint: typeof parsed.endpoint === 'string' && parsed.endpoint ? parsed.endpoint : DEFAULT_ENDPOINTS[parsed.provider || 'claude'] || DEFAULT_CONFIG.endpoint,
-        enabled: parsed.enabled !== false
+        model: typeof parsed.model === 'string' && parsed.model ? parsed.model : defaultModelForProvider,
+        endpoint: typeof parsed.endpoint === 'string' && parsed.endpoint ? parsed.endpoint : (DEFAULT_ENDPOINTS[provider] || DEFAULT_CONFIG.endpoint),
+        enabled: parsed.enabled !== false && provider !== 'disabled'
       };
     } catch (_) {
       return { ...DEFAULT_CONFIG };
@@ -74,34 +101,41 @@
 
   function isConfigured(config) {
     if (!config || config.enabled === false || config.provider === 'disabled') return false;
+    if (config.provider === 'cloudflare') return Boolean(config.endpoint || CLOUDFLARE_WORKER_URL);
     if (config.hasServerKey || (config.endpoint && config.endpoint.startsWith('/api'))) return true;
     return typeof config.apiKey === 'string' && config.apiKey.trim().length > 0;
   }
 
+  function providerDisplayName(provider) {
+    switch (provider) {
+      case 'cloudflare': return 'Cloud AI Chef';
+      case 'claude': return 'Claude';
+      case 'openai': return 'ChatGPT';
+      case 'gemini': return 'Gemini';
+      case 'grok': return 'Grok';
+      default: return 'AI';
+    }
+  }
+
   function cleanJsonText(raw) {
+    if (raw && typeof raw === 'object') return raw;
     if (typeof raw !== 'string') return null;
     let text = raw.trim();
-    // Strip markdown code fences: ```json ... ``` or ``` ... ```
     if (text.startsWith('```')) {
       const firstNewline = text.indexOf('\n');
-      if (firstNewline !== -1) {
-        text = text.slice(firstNewline + 1);
-      }
-      if (text.endsWith('```')) {
-        text = text.slice(0, -3);
-      }
+      if (firstNewline !== -1) text = text.slice(firstNewline + 1);
+      if (text.endsWith('```')) text = text.slice(0, -3);
       text = text.trim();
     }
     try {
       return JSON.parse(text);
     } catch (_) {
-      // Fallback: search for first { and last }
       const start = text.indexOf('{');
       const end = text.lastIndexOf('}');
       if (start !== -1 && end !== -1 && end > start) {
         try {
           return JSON.parse(text.slice(start, end + 1));
-        } catch (e2) {
+        } catch (_e2) {
           throw new Error('AI returned non-JSON text: ' + text.slice(0, 160));
         }
       }
@@ -110,65 +144,110 @@
   }
 
   function buildPrompts(formConfig, libraryCandidates, savedRecipes) {
-    const systemPrompt = `You are the matching and recommendation brain for "今晚食乜？" (What's for dinner?), a Cantonese-first, English-second culinary app.
-Your task is to analyze user pantry ingredients, seasonings, and preferences, and evaluate candidate library recipes and saved recipes across multiple culinary dimensions:
-1. Dish Families (e.g. Cantonese 廣東菜, Basil/Sanbei 九層塔·羅勒, Teochew 潮州, Hakka 客家, Cha Chaan Teng 港式茶餐廳, Sichuan 川味, Home-style stir-fry 家常小炒, Asian/Western fusion)
-2. Flavor Dimensions (e.g. ginger-scallion, garlic black pepper, sweet-sour, spicy, savory soy, basil aromatic, salt & pepper, umami, teriyaki)
-3. Cooking Methods (e.g. stir-fry, steam, braise, roast, pan-fry, soup)
-4. Recipe Tags, ingredient synergy, protein/vegetable balance, and cooking time constraints.
+    const servings = Math.max(1, Math.min(30, Number(formConfig && formConfig.servings) || 2));
+    const strictPantry = Boolean(formConfig && formConfig.strictPantry);
 
-You will present ALL viable recipes for the user to choose from, recommending the top pick as the primary choice, while offering diverse and delicious alternatives for the user to pick their favorite dish.
+    const systemPrompt = `You are the master culinary chef and kitchen advisor for "今晚食乜？" (What's for dinner?), a Cantonese-first, English-second home cooking app.
+The user enters whatever ingredients and seasonings they have on hand (as a list or natural sentence in Cantonese, English, or mixed), along with their preferred cuisine, flavor, kitchen tools, servings, time limit, and dietary needs.
 
-Respond with exactly ONE valid JSON object and nothing else. No markdown fences, no explanatory text outside the JSON.
+Your job is TWO-FOLD:
+1. GIVE SMART, PRACTICAL CHEF ADVICE tailored specifically to what they have on hand:
+   - Cooking order & heat control secrets for their specific proteins/vegetables/starches (e.g., scrambling eggs to 70% first before juicy tomatoes; patting fish/tofu dry before searing; simmering potatoes covered before glazing).
+   - Smart household substitutions for any missing seasonings or sauces.
+   - Zero-waste tips on how to use every ingredient they entered so nothing goes to waste.
+2. RECOMMEND THE BEST DISHES AND WRITE REAL, COMPLETE CUSTOM RECIPES:
+   - Evaluate LIBRARY CANDIDATES (if any) across Dish Families (Cantonese 廣東菜, Basil & Sanbei 九層塔·羅勒, Teochew 潮州, Hakka 客家, HK Cha Chaan Teng 港式茶餐廳, Sichuan 川味, Home-style 家常小炒, Asian/Western fusion), Flavor Dimensions, Cooking Methods, and Tags.
+   - CRITICAL: Whenever the user entered main ingredients and NO library candidate uses ALL of their main ingredients (or when library candidates are empty, or when another cuisine/twist fits great), you MUST craft 1 or 2 complete, authentic, delicious custom home recipes (kind: "ai_custom") tailored to the EXACT ingredients they have on hand! Even when a library candidate matches well, include 1 custom chef recipe option alongside it so the user has great choices.
+   - Never suggest a dish that requires a primary meat/seafood the user does not have.
+   - For "ai_custom" recipes:
+     * Scale all ingredient and seasoning amounts for ${servings} serving(s) using realistic grams ("g") or millilitres ("ml"). Preserve any explicit gram amount the user typed.
+     * ${strictPantry ? 'STRICT PANTRY IS ON: Use ONLY the exact ingredients and seasonings the user listed (plus water). Do NOT add unlisted sauces or garnishes.' : 'Use the user\'s listed main ingredients. You may use their listed seasonings plus 1-3 basic household staples (salt, oil, soy sauce, sugar, water, garlic/ginger) if needed, noting any assumed staple.'}
+     * Respect dietaryNeeds / allergies strictly (hard stop on any conflicting ingredient).
+     * Use one of the user's selected kitchen tools (${JSON.stringify((formConfig && formConfig.tools) || ['wok'])}).
+     * Write 4 to 6 real, chef-grade, dish-specific steps: state heat level (high/medium/low), cooking order (e.g. heat oil first, sear protein or soft-scramble eggs and set aside, cook aromatics/vegetables, return to glaze), and clear visual/aroma doneness cues. Never put oil in the final step unless it is a finishing drizzle of sesame oil!
+   - LANGUAGE: Every *Zh field must be natural written Hong Kong Cantonese (你、呢道菜、落鑊、兜勻、唔使、冇). Every *En field must be natural plain English with ZERO Chinese characters.
 
-JSON Structure:
+Return ONLY one valid JSON object and nothing else (no markdown fences, no text before or after):
+
 {
   "understood": {
     "ingredients": ["..."],
     "seasonings": ["..."],
     "cuisine": "cantonese",
-    "flavor": "ginger-scallion",
+    "flavor": "soy-savory",
     "tools": ["wok"],
-    "servings": 2,
+    "servings": ${servings},
     "timeLimit": 40,
     "dietaryNeeds": "",
-    "strictPantry": false,
+    "strictPantry": ${strictPantry},
     "notes": ""
   },
-  "analysisZh": "一至兩句廣東話總結：分析食材特性、搭配優勢、菜系派系及烹調建議",
-  "analysisEn": "1-2 sentences in English summarizing the ingredients analysis, dish families, and culinary recommendation",
-  "choice": "library",
-  "recipeId": "RC-XXXX",
+  "analysisZh": "1-2 sentences in Cantonese analyzing their exact ingredients, why they pair well, and the best cooking approach.",
+  "analysisEn": "1-2 sentences in English analyzing their exact ingredients, flavor pairing, and best cooking approach.",
+  "adviceTips": [
+    {
+      "categoryZh": "火候與煮食次序",
+      "categoryEn": "Heat & Cooking Order",
+      "textZh": "針對手頭食材嘅具體煮食秘訣",
+      "textEn": "Specific actionable cooking technique for these exact ingredients"
+    },
+    {
+      "categoryZh": "調味與替換貼士",
+      "categoryEn": "Seasoning & Smart Swaps",
+      "textZh": "調味比例或欠缺醬料嘅屋企替代方案",
+      "textEn": "Seasoning ratios or easy household swaps for missing sauces"
+    },
+    {
+      "categoryZh": "善用手頭食材",
+      "categoryEn": "Zero-Waste Pantry Tip",
+      "textZh": "點樣善用晒輸入嘅每樣材料、口感更佳",
+      "textEn": "How to use all entered items harmoniously for best texture"
+    }
+  ],
+  "choice": "ai_custom",
+  "recipeId": "",
   "savedId": "",
-  "reasonZh": "推薦此首選食譜的廣東話理由",
-  "reasonEn": "English rationale for this top pick recipe",
+  "reasonZh": "推薦首選菜式嘅廣東話理由",
+  "reasonEn": "English rationale for the top pick",
   "missingStillRequired": [],
   "unusedFromUser": [],
   "allOptions": [
     {
-      "id": "RC-XXXX",
-      "kind": "library",
-      "titleZh": "食譜中文名",
-      "titleEn": "Recipe English Title",
-      "dishFamilyZh": "菜系派系（如：廣東菜 / 九層塔·羅勒 / 家常小炒）",
-      "dishFamilyEn": "Dish family (e.g. Cantonese / Basil & Sanbei / Home-style)",
-      "badgeZh": "✦ AI 推薦首選",
-      "badgeEn": "AI Top Pick",
-      "reasonZh": "點解適合用戶的廣東話說明（結合食材、派系與口味）",
-      "reasonEn": "English explanation of why this fits",
-      "score": 95
+      "id": "ai-custom-1",
+      "kind": "ai_custom",
+      "titleZh": "真實吸引嘅廣東話菜名",
+      "titleEn": "Appetizing English Dish Name",
+      "dishFamilyZh": "菜系派系（如：家常小炒 / 廣東菜 / 西式香煎）",
+      "dishFamilyEn": "Dish family (e.g. Home-style / Cantonese / Pan-seared)",
+      "badgeZh": "✦ AI 大廚度身食譜",
+      "badgeEn": "AI Chef Custom Recipe",
+      "reasonZh": "點解呢道菜最適合你手頭現有食材與口味",
+      "reasonEn": "Why this dish is ideal for your exact pantry and taste",
+      "score": 97,
+      "tool": "wok",
+      "estimatedMinutes": 20,
+      "descriptionZh": "一句描述菜式風味同口感特色。",
+      "descriptionEn": "One sentence describing the dish flavor and texture.",
+      "ingredients": [
+        { "nameZh": "食材中文名", "nameEn": "Ingredient English name", "grams": 250, "unit": "g", "noteZh": "切法或處理", "noteEn": "cut/prep note" }
+      ],
+      "seasonings": [
+        { "nameZh": "調味中文名", "nameEn": "Seasoning English name", "grams": 10, "unit": "ml", "noteZh": "", "noteEn": "" }
+      ],
+      "steps": [
+        { "titleZh": "步驟標題", "titleEn": "Step title", "textZh": "詳細廣東話步驟說明", "textEn": "Detailed English step instructions", "minutes": 5 }
+      ]
     }
   ]
 }
 
-Rules:
-1. For "library" options, id MUST match an id from the provided LIBRARY CANDIDATES.
-2. For "saved" options, id MUST match an id from SAVED RECIPES.
-3. If user provided ingredients and neither library nor saved fits perfectly, include a "generic" option with id "generic", kind "generic", titleZh "通用家常食譜", titleEn "Custom Home Recipe", dishFamilyZh "家常小炒", dishFamilyEn "Home-style", badgeZh: "AI 定制", badgeEn: "AI Custom". If user did not provide any ingredients, recommend dishes directly from LIBRARY CANDIDATES without a generic option.
-4. Order allOptions by suitability, with the best match first. Include up to 6 viable options for the user to choose from.
-5. All text pairs must have authentic Cantonese first (written natural Cantonese style: 你、呢份、冇、唔), followed by natural English.`;
+Additional rules for allOptions:
+- Order allOptions best-first (up to 4 options total).
+- You may include matching LIBRARY CANDIDATES in allOptions using { "id": "RC-XXXX", "kind": "library", "titleZh": "...", "titleEn": "...", "dishFamilyZh": "...", "dishFamilyEn": "...", "badgeZh": "食譜庫精選", "badgeEn": "Library Match", "reasonZh": "...", "reasonEn": "...", "score": 90 } ONLY if id matches LIBRARY CANDIDATES exactly.
+- You may include SAVED RECIPES using kind: "saved" ONLY if id matches SAVED RECIPES exactly.
+- Never claim a recipe is laboratory/kitchen-certified or guaranteed allergen-free.`;
 
-    const formattedCandidates = (libraryCandidates || []).slice(0, 8).map((c) => {
+    const formattedCandidates = (libraryCandidates || []).slice(0, 6).map((c) => {
       const rec = c.record || {};
       return {
         id: rec.id,
@@ -181,31 +260,33 @@ Rules:
         tags: rec.tags || [],
         matchScore: Math.round(c.score || 0),
         mainCoverage: Math.round((c.mainCoverage || 0) * 100) + '%',
+        inputUse: Math.round((c.inputUse || 0) * 100) + '%',
         matchedIngredients: c.matched || [],
-        missingIngredients: c.missing || []
+        missingIngredients: c.missing || [],
+        unusedUserMain: c.unusedMain || []
       };
     });
 
-    const userPrompt = `Choose and rank all viable recipes from the data below.
+    const userPrompt = `Analyze the user's on-hand pantry, give smart chef advice, and return the best options (including complete custom chef recipes for their ingredients) in JSON.
 
 FORM:
 ${JSON.stringify(formConfig, null, 2)}
 
 RAW TEXT:
-Ingredient box:
-${formConfig.ingredients || '(none)'}
+Main ingredients on hand:
+${(formConfig && formConfig.ingredients) || '(none - recommend signature dishes)'}
 
-Seasoning box:
-${formConfig.seasonings || '(none)'}
+Seasonings on hand:
+${(formConfig && formConfig.seasonings) || '(none specified)'}
 
-Dietary Needs:
-${formConfig.dietaryNeeds || '(none)'}
+Dietary needs / allergies:
+${(formConfig && formConfig.dietaryNeeds) || '(none)'}
 
 LIBRARY CANDIDATES:
 ${JSON.stringify(formattedCandidates, null, 2)}
 
 SAVED RECIPES:
-${JSON.stringify((savedRecipes || []).slice(0, 6).map((r) => ({
+${JSON.stringify((savedRecipes || []).slice(0, 5).map((r) => ({
   id: r.id,
   titleZh: r.title,
   titleEn: r.titleEn,
@@ -216,16 +297,48 @@ ${JSON.stringify((savedRecipes || []).slice(0, 6).map((r) => ({
   sourceIngredients: r.sourceInput ? r.sourceInput.ingredients : ''
 })), null, 2)}
 
-Reply with the one JSON object only.`;
+Reply with the single JSON object only.`;
 
     return { systemPrompt, userPrompt };
+  }
+
+  async function callCloudflare({ model, endpoint, systemPrompt, userPrompt, fetchFn }) {
+    const fetchImpl = fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchImpl) throw new Error('Fetch API is not available.');
+    const base = (endpoint || CLOUDFLARE_WORKER_URL).replace(/\/+$/, '');
+    const url = base.endsWith('/api/ai') ? base : `${base}/api/ai`;
+
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'cloudflare',
+        model: (model || DEFAULT_CONFIG.model).trim(),
+        temperature: 0.1,
+        max_tokens: 3400,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }]
+      })
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      throw new Error(`Cloud AI Chef error (HTTP ${res.status}): ${errBody.slice(0, 240)}`);
+    }
+
+    const data = await res.json();
+    const text = data.text
+      || (data.content && data.content[0] && data.content[0].text)
+      || (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content)
+      || '';
+    return cleanJsonText(text);
   }
 
   async function callClaude({ apiKey, model, endpoint, systemPrompt, userPrompt, fetchFn }) {
     const fetchImpl = fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
     if (!fetchImpl) throw new Error('Fetch API is not available.');
 
-    const cleanModel = (model || 'claude-sonnet-5.5-max').trim();
+    const cleanModel = (model || 'claude-sonnet-4-5').trim();
     const base = (endpoint || DEFAULT_ENDPOINTS.claude).replace(/\/+$/, '');
     const url = `${base}/v1/messages`;
 
@@ -251,12 +364,14 @@ Reply with the one JSON object only.`;
 
     let res = await makeRequest(cleanModel);
 
-    // If custom model claude-sonnet-5.5-max gets 404 model_not_found from Anthropic,
-    // automatically fallback to claude-3-5-sonnet-latest so user requests succeed seamlessly.
-    if (!res.ok && res.status === 404 && cleanModel === 'claude-sonnet-5.5-max') {
+    if (!res.ok && res.status === 404) {
       const errBody = await res.text().catch(() => '');
       if (/model/i.test(errBody)) {
-        res = await makeRequest('claude-3-5-sonnet-latest');
+        const fallbacks = ['claude-sonnet-4-5', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'].filter((m) => m !== cleanModel);
+        for (const fb of fallbacks) {
+          res = await makeRequest(fb);
+          if (res.ok || res.status !== 404) break;
+        }
       }
     }
 
@@ -277,13 +392,13 @@ Reply with the one JSON object only.`;
     return cleanJsonText(text);
   }
 
-  async function callOpenAI({ apiKey, model, endpoint, systemPrompt, userPrompt, fetchFn }) {
+  async function callOpenAI({ apiKey, model, endpoint, systemPrompt, userPrompt, fetchFn, providerLabel }) {
     const fetchImpl = fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
     if (!fetchImpl) throw new Error('Fetch API is not available.');
 
     const cleanModel = (model || 'gpt-4o-mini').trim();
     const base = (endpoint || DEFAULT_ENDPOINTS.openai).replace(/\/+$/, '');
-    const url = `${base}/v1/chat/completions`;
+    const url = base.endsWith('/v1') ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
 
     const res = await fetchImpl(url, {
       method: 'POST',
@@ -304,7 +419,7 @@ Reply with the one JSON object only.`;
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
-      let msg = `OpenAI API error (HTTP ${res.status}): ${res.statusText}`;
+      let msg = `${providerLabel || 'OpenAI'} API error (HTTP ${res.status}): ${res.statusText}`;
       try {
         const parsed = JSON.parse(errBody);
         if (parsed.error && parsed.error.message) msg = parsed.error.message;
@@ -316,6 +431,51 @@ Reply with the one JSON object only.`;
 
     const data = await res.json();
     const text = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+    return cleanJsonText(text);
+  }
+
+  async function callGemini({ apiKey, model, endpoint, systemPrompt, userPrompt, fetchFn }) {
+    const fetchImpl = fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchImpl) throw new Error('Fetch API is not available.');
+
+    const cleanModel = (model || 'gemini-2.5-flash').trim().replace(/^models\//, '');
+    const base = (endpoint || DEFAULT_ENDPOINTS.gemini).replace(/\/+$/, '');
+    const url = `${base}/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent((apiKey || '').trim())}`;
+
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json'
+        }
+      })
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      let msg = `Gemini API error (HTTP ${res.status}): ${res.statusText}`;
+      try {
+        const parsed = JSON.parse(errBody);
+        if (parsed.error && parsed.error.message) msg = parsed.error.message;
+      } catch (_) {
+        if (errBody) msg = errBody.slice(0, 300);
+      }
+      throw new Error(msg);
+    }
+
+    const data = await res.json();
+    const text = (
+      data.candidates
+      && data.candidates[0]
+      && data.candidates[0].content
+      && data.candidates[0].content.parts
+      && data.candidates[0].content.parts[0]
+      && data.candidates[0].content.parts[0].text
+    ) || '';
     return cleanJsonText(text);
   }
 
@@ -342,58 +502,276 @@ Reply with the one JSON object only.`;
     }
 
     const data = await res.json();
-    if (provider === 'claude') {
-      const text = (data.content && data.content[0] && data.content[0].text) || '';
-      return cleanJsonText(text);
-    } else {
-      const text = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
-      return cleanJsonText(text);
+    const text = data.text
+      || (data.content && data.content[0] && data.content[0].text)
+      || (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content)
+      || '';
+    return cleanJsonText(text);
+  }
+
+  async function dispatchAiCall({ config, systemPrompt, userPrompt, fetchFn }) {
+    if (config.endpoint && config.endpoint.startsWith('/api')) {
+      return callProxy({
+        provider: config.provider,
+        model: config.model,
+        endpoint: config.endpoint,
+        systemPrompt,
+        userPrompt,
+        apiKey: config.apiKey,
+        fetchFn
+      });
     }
+    if (config.provider === 'cloudflare') {
+      return callCloudflare({
+        model: config.model,
+        endpoint: config.endpoint || CLOUDFLARE_WORKER_URL,
+        systemPrompt,
+        userPrompt,
+        fetchFn
+      });
+    }
+    if (config.provider === 'claude') {
+      return callClaude({
+        apiKey: config.apiKey,
+        model: config.model,
+        endpoint: config.endpoint,
+        systemPrompt,
+        userPrompt,
+        fetchFn
+      });
+    }
+    if (config.provider === 'openai') {
+      return callOpenAI({
+        apiKey: config.apiKey,
+        model: config.model,
+        endpoint: config.endpoint,
+        systemPrompt,
+        userPrompt,
+        fetchFn,
+        providerLabel: 'OpenAI'
+      });
+    }
+    if (config.provider === 'grok') {
+      return callOpenAI({
+        apiKey: config.apiKey,
+        model: config.model || 'grok-3-mini',
+        endpoint: config.endpoint || DEFAULT_ENDPOINTS.grok,
+        systemPrompt,
+        userPrompt,
+        fetchFn,
+        providerLabel: 'Grok'
+      });
+    }
+    if (config.provider === 'gemini') {
+      return callGemini({
+        apiKey: config.apiKey,
+        model: config.model,
+        endpoint: config.endpoint,
+        systemPrompt,
+        userPrompt,
+        fetchFn
+      });
+    }
+    throw new Error('Unsupported AI provider: ' + config.provider);
   }
 
   async function testConnection(config, fetchFn) {
-    if (!config || (!config.apiKey && !config.hasServerKey && (!config.endpoint || !config.endpoint.startsWith('/api')))) {
+    if (!config || config.provider === 'disabled') {
+      return { success: false, message: 'AI 服務已關閉 (AI is disabled).' };
+    }
+    if (config.provider !== 'cloudflare' && !config.apiKey && !config.hasServerKey && (!config.endpoint || !config.endpoint.startsWith('/api'))) {
       return { success: false, message: '請輸入 API 金鑰 (API key is required).' };
     }
-    const testSys = 'You are a test helper. Reply with JSON: {"status":"ok"}';
+    const testSys = 'You are a test helper. Reply ONLY with valid JSON: {"status":"ok"}';
     const testUser = 'ping';
     try {
-      if (config.endpoint && config.endpoint.startsWith('/api')) {
-        await callProxy({
-          provider: config.provider,
-          model: config.model,
-          endpoint: config.endpoint,
-          systemPrompt: testSys,
-          userPrompt: testUser,
-          apiKey: config.apiKey,
-          fetchFn
-        });
-        return { success: true, message: `伺服器代理 (${config.provider === 'claude' ? 'Claude' : 'ChatGPT'}) 連線成功！` };
-      } else if (config.provider === 'claude') {
-        await callClaude({
-          apiKey: config.apiKey,
-          model: config.model,
-          endpoint: config.endpoint,
-          systemPrompt: testSys,
-          userPrompt: testUser,
-          fetchFn
-        });
-        return { success: true, message: `Claude API (${config.model || 'Sonnet 5.5 Max'}) 連線成功！` };
-      } else if (config.provider === 'openai') {
-        await callOpenAI({
-          apiKey: config.apiKey,
-          model: config.model,
-          endpoint: config.endpoint,
-          systemPrompt: testSys,
-          userPrompt: testUser,
-          fetchFn
-        });
-        return { success: true, message: `ChatGPT API (${config.model || 'gpt-4o-mini'}) 連線成功！` };
-      }
-      return { success: false, message: 'AI 服務已關閉 (AI is disabled).' };
+      await dispatchAiCall({ config, systemPrompt: testSys, userPrompt: testUser, fetchFn });
+      const label = providerDisplayName(config.provider);
+      return { success: true, message: `${label} (${config.model || 'default'}) 連線成功！ Connection succeeded!` };
     } catch (err) {
       return { success: false, message: err.message || '連線失敗 (Connection failed)' };
     }
+  }
+
+  function parsePositiveAmount(val, fallback) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) return Math.round(val * 10) / 10;
+    if (typeof val === 'string') {
+      const m = val.match(/(\d+(?:\.\d+)?)/);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > 0) return Math.round(n * 10) / 10;
+      }
+    }
+    return fallback;
+  }
+
+  // Convert an AI-generated custom recipe option into a full app recipe object with safety & budget checks
+  function toCustomAppRecipe(customOpt, formConfig, globalAdvice, dataModule, engineModule) {
+    const data = dataModule || (typeof globalThis !== 'undefined' ? globalThis.RecipeData : null);
+    const engine = engineModule || (typeof globalThis !== 'undefined' ? globalThis.RecipeEngine : null);
+    const servings = Math.max(1, Math.min(30, Math.round(Number(formConfig && formConfig.servings) || 2)));
+    const cuisineId = (formConfig && formConfig.cuisine) || 'cantonese';
+    const cuisine = (data && data.cuisines && data.cuisines.find((c) => c.id === cuisineId))
+      || (data && data.cuisines && data.cuisines[0])
+      || { id: 'cantonese', label: '廣東菜 · Cantonese', short: '廣東', shortEn: 'Cantonese', region: 'east-asian' };
+    const flavorId = (formConfig && formConfig.flavor) || 'soy-savory';
+    const flavor = (data && data.flavors && data.flavors.find((f) => f.id === flavorId))
+      || (data && data.flavors && data.flavors[0])
+      || { id: 'soy-savory', icon: '🥢', label: '家常風味', labelEn: 'Home-style' };
+    const requestedToolId = (customOpt && customOpt.tool)
+      || (formConfig && Array.isArray(formConfig.tools) && formConfig.tools[0])
+      || 'wok';
+    const tool = (data && data.tools && data.tools.find((t) => t.id === requestedToolId))
+      || (data && data.tools && data.tools[0])
+      || { id: 'wok', icon: '🍳', short: '鑊', shortEn: 'Wok', minutes: 24 };
+
+    const rawIngredients = Array.isArray(customOpt && customOpt.ingredients) ? customOpt.ingredients : [];
+    const rawSeasonings = Array.isArray(customOpt && customOpt.seasonings) ? customOpt.seasonings : [];
+    const rawSteps = Array.isArray(customOpt && customOpt.steps) ? customOpt.steps : [];
+
+    // Fallback to smart culinary engine if AI returned incomplete steps or ingredients
+    if (!rawIngredients.length || !rawSteps.length) {
+      if (engine && typeof engine.generateRecipe === 'function') {
+        const fallback = engine.generateRecipe(formConfig);
+        if (globalAdvice) fallback.chefAdvice = globalAdvice;
+        return fallback;
+      }
+    }
+
+    const mapMeasured = (item, isSeasoning) => {
+      const zh = String(item.nameZh || item.name || item.nameEn || '').trim();
+      const en = String(item.nameEn || '').trim();
+      const cat = (!isSeasoning && engine && typeof engine.categoryFor === 'function')
+        ? engine.categoryFor(`${zh} ${en}`)
+        : { id: isSeasoning ? 'seasoning' : 'other', label: isSeasoning ? '調味' : '食材', costPerGram: isSeasoning ? 0.02 : 0.008 };
+      const defaultAmt = isSeasoning ? Math.max(2, 4 * servings) : Math.max(50, 110 * servings);
+      const qty = parsePositiveAmount(item.grams ?? item.quantity ?? item.gramsPerServing, defaultAmt);
+      const unit = String(item.unit || 'g').toLowerCase() === 'ml' ? 'ml' : 'g';
+      return {
+        name: zh || en,
+        nameZh: zh,
+        nameEn: en,
+        quantity: qty,
+        grams: qty,
+        unit,
+        category: cat.id,
+        categoryLabel: cat.label,
+        costPerGram: cat.costPerGram || 0.008,
+        noteZh: String(item.noteZh || '').trim(),
+        noteEn: String(item.noteEn || '').trim(),
+        inferred: false,
+        suggested: false
+      };
+    };
+
+    const ingredients = rawIngredients.map((item) => mapMeasured(item, false));
+    const seasonings = rawSeasonings.map((item) => mapMeasured(item, true));
+
+    const steps = rawSteps.map((s, idx) => ({
+      number: idx + 1,
+      icon: STEP_ICONS[idx % STEP_ICONS.length],
+      title: String(s.titleZh || `步驟 ${idx + 1}`).trim(),
+      titleEn: String(s.titleEn || `Step ${idx + 1}`).trim(),
+      text: String(s.textZh || s.text || '').trim(),
+      textEn: String(s.textEn || '').trim(),
+      minutes: parsePositiveAmount(s.minutes, null)
+    }));
+
+    const stepMinutesSum = steps.reduce((sum, s) => sum + (Number(s.minutes) || 0), 0);
+    const estimatedMinutes = parsePositiveAmount(customOpt.estimatedMinutes, stepMinutesSum || tool.minutes || 25);
+    const timeLimit = Number(formConfig && formConfig.timeLimit) || 40;
+    const slow = timeLimit > 0 && estimatedMinutes > timeLimit;
+    const timeWarning = slow
+      ? `呢道菜預計約需 ${estimatedMinutes} 分鐘，比你設定嘅 ${timeLimit} 分鐘稍長；可切薄食材加快熟度。`
+      : '';
+    const timeWarningEn = slow
+      ? `This recipe takes about ${estimatedMinutes} minutes, slightly over your ${timeLimit}-minute limit; slice pieces thinner to cook faster.`
+      : '';
+
+    const safety = (engine && typeof engine.buildSafety === 'function')
+      ? engine.buildSafety([...ingredients, ...seasonings], (formConfig && formConfig.dietaryNeeds) || '')
+      : {
+        temperatures: [],
+        temperaturesEn: [],
+        warnings: ['本工具不能保證無致敏原或無交叉污染；有嚴重敏感請檢查包裝標籤。'],
+        warningsEn: ['This tool cannot guarantee allergen-free results; check every package label if you have food allergies.']
+      };
+
+    const budget = (engine && typeof engine.buildBudget === 'function')
+      ? engine.buildBudget(ingredients, seasonings, servings, (formConfig && formConfig.currency) || 'CAD', formConfig && formConfig.budgetLimit)
+      : null;
+
+    const now = new Date();
+    const advice = {
+      source: 'ai',
+      summaryZh: (customOpt.reasonZh ? `${customOpt.reasonZh} ` : '') + ((globalAdvice && globalAdvice.summaryZh) || ''),
+      summaryEn: (customOpt.reasonEn ? `${customOpt.reasonEn} ` : '') + ((globalAdvice && globalAdvice.summaryEn) || ''),
+      tips: Array.isArray(customOpt.chefTips) && customOpt.chefTips.length
+        ? customOpt.chefTips
+        : ((globalAdvice && globalAdvice.tips) || [])
+    };
+
+    return {
+      id: `ai-recipe-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: now.toISOString(),
+      title: String(customOpt.titleZh || 'AI 大廚度身家常菜').trim(),
+      titleEn: String(customOpt.titleEn || 'AI Chef Custom Dish').trim(),
+      description: String(customOpt.descriptionZh || customOpt.reasonZh || '按你手頭現有食材度身設計嘅家常煮法。').trim(),
+      descriptionEn: String(customOpt.descriptionEn || customOpt.reasonEn || 'Custom home recipe crafted around the ingredients you have on hand.').trim(),
+      cuisine,
+      flavor,
+      tool,
+      selectedTools: (formConfig && Array.isArray(formConfig.tools)) ? formConfig.tools.slice() : [tool.id],
+      servings,
+      timeLimit,
+      estimatedMinutes,
+      timeWarning,
+      timeWarningEn,
+      dietaryNeeds: String((formConfig && formConfig.dietaryNeeds) || '').trim(),
+      ingredients,
+      seasonings,
+      steps,
+      safety,
+      budget,
+      budgetEnabled: Boolean(formConfig && formConfig.budgetEnabled),
+      visualEnabled: !formConfig || formConfig.visualEnabled !== false,
+      image: `assets/dish-${cuisine.region || 'east-asian'}.png`,
+      imageAlt: `${cuisine.short || '家常'}風味成品擺盤示意相片`,
+      imageAltEn: `${cuisine.shortEn || 'Home'}-style finished dish presentation photo`,
+      favorite: false,
+      rating: 0,
+      notes: '',
+      isAiCustom: true,
+      chefAdvice: advice,
+      genericNotice: [
+        '✦ AI 大廚已按你手頭嘅食材、調味同廚具度身編寫呢份食譜及煮食貼士；煮食時請配合溫度計確認熟度。',
+        'AI Chef crafted this recipe and cooking advice specifically for your on-hand ingredients and tools; verify safe doneness with a food thermometer.'
+      ],
+      sourceInput: {
+        ingredients: String((formConfig && formConfig.ingredients) || ''),
+        seasonings: String((formConfig && formConfig.seasonings) || ''),
+        cuisine: cuisine.id,
+        flavor: flavor.id,
+        tools: (formConfig && Array.isArray(formConfig.tools) && formConfig.tools.length) ? formConfig.tools.slice() : [tool.id],
+        servings,
+        timeLimit,
+        dietaryNeeds: String((formConfig && formConfig.dietaryNeeds) || ''),
+        strictPantry: Boolean(formConfig && formConfig.strictPantry)
+      }
+    };
+  }
+
+  function normalizeAdviceTips(rawTips) {
+    if (!Array.isArray(rawTips)) return [];
+    return rawTips
+      .filter((t) => t && (t.textZh || t.textEn))
+      .slice(0, 5)
+      .map((t) => ({
+        categoryZh: String(t.categoryZh || '大廚貼士').trim(),
+        categoryEn: String(t.categoryEn || 'Chef Tip').trim(),
+        textZh: String(t.textZh || t.textEn || '').trim(),
+        textEn: String(t.textEn || '').trim()
+      }));
   }
 
   async function analyzeAndRank({
@@ -405,69 +783,72 @@ Reply with the one JSON object only.`;
     fetchFn
   }) {
     const { systemPrompt, userPrompt } = buildPrompts(formConfig, rankedCandidates, savedRecipes);
-
-    let result;
-    if (aiConfig.endpoint && aiConfig.endpoint.startsWith('/api')) {
-      result = await callProxy({
-        provider: aiConfig.provider,
-        model: aiConfig.model,
-        endpoint: aiConfig.endpoint,
-        systemPrompt,
-        userPrompt,
-        apiKey: aiConfig.apiKey,
-        fetchFn
-      });
-    } else if (aiConfig.provider === 'claude') {
-      result = await callClaude({
-        apiKey: aiConfig.apiKey,
-        model: aiConfig.model,
-        endpoint: aiConfig.endpoint,
-        systemPrompt,
-        userPrompt,
-        fetchFn
-      });
-    } else if (aiConfig.provider === 'openai') {
-      result = await callOpenAI({
-        apiKey: aiConfig.apiKey,
-        model: aiConfig.model,
-        endpoint: aiConfig.endpoint,
-        systemPrompt,
-        userPrompt,
-        fetchFn
-      });
-    } else {
-      throw new Error('Unsupported AI provider: ' + aiConfig.provider);
-    }
+    const result = await dispatchAiCall({
+      config: aiConfig,
+      systemPrompt,
+      userPrompt,
+      fetchFn
+    });
 
     if (!result || typeof result !== 'object') {
       throw new Error('AI returned invalid format.');
     }
 
-    // Build the mapped items for currentOptions
+    const adviceTips = normalizeAdviceTips(result.adviceTips);
+    const chefAdvice = {
+      source: 'ai',
+      provider: aiConfig.provider,
+      model: aiConfig.model,
+      summaryZh: String(result.analysisZh || result.reasonZh || '').trim(),
+      summaryEn: String(result.analysisEn || result.reasonEn || '').trim(),
+      tips: adviceTips
+    };
+
     const allOptions = Array.isArray(result.allOptions) ? result.allOptions : [];
     const items = [];
     const usedIds = new Set();
 
-    // 1. Process options returned by AI
-    allOptions.forEach((opt) => {
-      if (opt.kind === 'library' && opt.id) {
-        const candidate = (rankedCandidates || []).find((c) => c.record && c.record.id === opt.id) ||
-          ((libraryData && libraryData.recipes) || []).find((r) => r.id === opt.id);
+    allOptions.forEach((opt, idx) => {
+      if (!opt || typeof opt !== 'object') return;
+      if (opt.kind === 'ai_custom' || (opt.kind === 'generic' && Array.isArray(opt.steps) && opt.steps.length)) {
+        const customId = opt.id || `ai-custom-${idx + 1}`;
+        if (!usedIds.has(customId)) {
+          usedIds.add(customId);
+          items.push({
+            kind: 'ai_custom',
+            customRecipeData: opt,
+            chefAdvice,
+            aiMeta: {
+              badgeZh: opt.badgeZh || '✦ AI 大廚度身食譜',
+              badgeEn: opt.badgeEn || 'AI Chef Custom Recipe',
+              dishFamilyZh: opt.dishFamilyZh || '手頭食材度身配搭',
+              dishFamilyEn: opt.dishFamilyEn || 'Tailored Pantry Dish',
+              tags: Array.isArray(opt.tags) ? opt.tags : ['homestyle'],
+              reasonZh: opt.reasonZh || '',
+              reasonEn: opt.reasonEn || '',
+              score: opt.score || 96
+            }
+          });
+        }
+      } else if (opt.kind === 'library' && opt.id) {
+        const candidate = (rankedCandidates || []).find((c) => c.record && c.record.id === opt.id)
+          || ((libraryData && libraryData.recipes) || []).find((r) => r.id === opt.id && r._codex_import && r._codex_import.production_visible);
         const record = candidate && candidate.record ? candidate.record : candidate;
         if (record && !usedIds.has(record.id)) {
           usedIds.add(record.id);
           items.push({
             kind: 'library',
-            candidate: candidate.record ? candidate : { record, unusedMain: [], missing: [], score: opt.score || 80 },
+            candidate: candidate.record ? candidate : { record, unusedMain: [], missing: [], score: opt.score || 85 },
+            chefAdvice,
             aiMeta: {
-              badgeZh: opt.badgeZh || 'AI 推薦',
-              badgeEn: opt.badgeEn || 'AI Pick',
+              badgeZh: opt.badgeZh || 'AI 推薦食譜庫',
+              badgeEn: opt.badgeEn || 'AI Library Pick',
               dishFamilyZh: opt.dishFamilyZh || '',
               dishFamilyEn: opt.dishFamilyEn || '',
               tags: Array.isArray(opt.tags) && opt.tags.length ? opt.tags : (record.tags || []),
               reasonZh: opt.reasonZh || '',
               reasonEn: opt.reasonEn || '',
-              score: opt.score || 85
+              score: opt.score || 88
             }
           });
         }
@@ -478,6 +859,7 @@ Reply with the one JSON object only.`;
           items.push({
             kind: 'saved',
             savedRecipe: saved,
+            chefAdvice,
             aiMeta: {
               badgeZh: opt.badgeZh || '已收藏推薦',
               badgeEn: opt.badgeEn || 'Saved Pick',
@@ -495,31 +877,32 @@ Reply with the one JSON object only.`;
           usedIds.add('generic');
           items.push({
             kind: 'generic',
+            chefAdvice,
             aiMeta: {
-              badgeZh: opt.badgeZh || 'AI 定制家常',
-              badgeEn: opt.badgeEn || 'AI Custom Home Recipe',
+              badgeZh: opt.badgeZh || '手頭食材度身配搭',
+              badgeEn: opt.badgeEn || 'Tailored Pantry Recipe',
               dishFamilyZh: opt.dishFamilyZh || '家常小炒',
               dishFamilyEn: opt.dishFamilyEn || 'Home-style',
               tags: Array.isArray(opt.tags) ? opt.tags : ['homestyle'],
               reasonZh: opt.reasonZh || '',
               reasonEn: opt.reasonEn || '',
-              score: opt.score || 80
+              score: opt.score || 82
             }
           });
         }
       }
     });
 
-    // 2. If primary choice was specified but not yet in items, ensure it's added at the top
     if (result.choice === 'library' && result.recipeId && !usedIds.has(result.recipeId)) {
-      const candidate = (rankedCandidates || []).find((c) => c.record && c.record.id === result.recipeId) ||
-        ((libraryData && libraryData.recipes) || []).find((r) => r.id === result.recipeId);
+      const candidate = (rankedCandidates || []).find((c) => c.record && c.record.id === result.recipeId)
+        || ((libraryData && libraryData.recipes) || []).find((r) => r.id === result.recipeId && r._codex_import && r._codex_import.production_visible);
       const record = candidate && candidate.record ? candidate.record : candidate;
       if (record) {
         usedIds.add(record.id);
         items.unshift({
           kind: 'library',
           candidate: candidate.record ? candidate : { record, unusedMain: [], missing: [], score: 95 },
+          chefAdvice,
           aiMeta: {
             badgeZh: '✦ AI 推薦首選',
             badgeEn: 'AI Top Pick',
@@ -534,34 +917,37 @@ Reply with the one JSON object only.`;
       }
     }
 
-    // 3. Ensure other top ranked candidates are available for user exploration
-    (rankedCandidates || []).slice(0, 4).forEach((cand) => {
+    (rankedCandidates || []).slice(0, 3).forEach((cand) => {
       if (cand.record && !usedIds.has(cand.record.id)) {
         usedIds.add(cand.record.id);
         items.push({
           kind: 'library',
           candidate: cand,
+          chefAdvice,
           aiMeta: null
         });
       }
     });
 
-    // 4. Ensure generic recipe option is always available
-    if (!usedIds.has('generic')) {
-      items.push({ kind: 'generic', aiMeta: null });
+    const hasCustomOrGeneric = items.some((i) => i.kind === 'ai_custom' || i.kind === 'generic');
+    const hasTypedIngredients = Boolean(formConfig && String(formConfig.ingredients || '').trim());
+    if (!hasCustomOrGeneric && (hasTypedIngredients || !items.length)) {
+      items.push({ kind: 'generic', chefAdvice, aiMeta: null });
     }
 
     return {
       success: true,
       analysis: {
         understood: result.understood || {},
-        analysisZh: result.analysisZh || '',
-        analysisEn: result.analysisEn || '',
+        analysisZh: chefAdvice.summaryZh,
+        analysisEn: chefAdvice.summaryEn,
+        tips: adviceTips,
         reasonZh: result.reasonZh || '',
         reasonEn: result.reasonEn || '',
         missingStillRequired: result.missingStillRequired || [],
         unusedFromUser: result.unusedFromUser || []
       },
+      chefAdvice,
       items,
       active: 0,
       provider: aiConfig.provider,
@@ -571,17 +957,22 @@ Reply with the one JSON object only.`;
 
   return {
     STORAGE_KEY,
+    CLOUDFLARE_WORKER_URL,
     DEFAULT_CONFIG,
     PRESET_MODELS,
     DEFAULT_ENDPOINTS,
     loadConfig,
     saveConfig,
     isConfigured,
+    providerDisplayName,
     cleanJsonText,
     buildPrompts,
+    callCloudflare,
     callClaude,
     callOpenAI,
+    callGemini,
     testConnection,
+    toCustomAppRecipe,
     analyzeAndRank
   };
 });
