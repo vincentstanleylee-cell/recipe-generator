@@ -1,9 +1,14 @@
 {
-  // Cloudflare Worker for "今晚食乜？" built-in Cloud AI Chef (Workers AI + optional multi-provider proxy)
+  // Cloudflare Worker for "今晚食乜？" — serves the full static web app (../dist) + built-in Cloud AI Chef (/api/*)
   "name": "tonight-recipe-ai",
   "main": "src/index.js",
   "compatibility_date": "2026-03-01",
   "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
   "ai": {
     "binding": "AI"
   },

@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node tools/server.js",
     "import:recipes": "node tools/import-recipe-library.js",
+    "deploy:worker": "wrangler deploy --config worker/wrangler.jsonc",
     "test": "node tests/run-tests.js"
   },
   "engines": {

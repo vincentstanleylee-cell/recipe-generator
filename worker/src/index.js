@@ -118,11 +118,12 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/api/health')) {
+    if (request.method === 'GET' && url.pathname === '/api/health') {
       return jsonResponse({
         status: 'ok',
         service: 'tonight-recipe-ai',
-        hasServerKey: true,
+        hasServerKey: false,
+        hasCloudflareChef: true,
         defaultProvider: 'cloudflare',
         defaultModel: DEFAULT_CF_MODEL,
         availableModels: FALLBACK_CF_MODELS
@@ -174,6 +175,10 @@ export default {
         }));
         return jsonResponse({ error: { message: errMsg } }, 500);
       }
+    }
+
+    if (env && env.ASSETS && typeof env.ASSETS.fetch === 'function') {
+      return env.ASSETS.fetch(request);
     }
 
     return jsonResponse({ error: { message: 'Not Found' } }, 404);

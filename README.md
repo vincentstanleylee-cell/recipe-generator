@@ -2,7 +2,9 @@
 
 A buildless, bilingual recipe advisor and generator in **Cantonese and English** (Cantonese first, English beneath or beside it). Enter whatever ingredients and seasonings you have at hand—as a comma list or natural sentence—and it gives **smart culinary advice** (cooking order, heat secrets, household substitutions, and zero-waste tips) plus **complete gram-based recipes** powered out of the box by a built-in **Cloud AI Chef** (with instant offline smart-rules fallback).
 
-Live site: https://tonight-recipe-generator.onrender.com
+Live sites:
+- Cloudflare Edge + Built-in AI Chef: https://tonight-recipe-ai.vincent-stanley-lee.workers.dev
+- Render Static Mirror: https://tonight-recipe-generator.onrender.com
 
 ## Start the app
 
